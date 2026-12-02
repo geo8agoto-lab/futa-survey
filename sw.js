@@ -1,5 +1,5 @@
 // 蓋調査マップ 端末版：電波がなくてもページと保存した地図を開けるようにする
-const VER = 'futa-app-v19.4';
+const VER = 'futa-app-v19.5';
 const TILES = 'futa-tiles';
 const ASSETS = ['./', './index.html', './device.js', './config.js', './leaflet.js', './leaflet.css', './manifest.json',
   './icon-192.png', './icon-512.png', './images/layers.png', './images/layers-2x.png',
@@ -11,7 +11,8 @@ self.addEventListener('install', e => {
 });
 self.addEventListener('activate', e => {
   e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== VER && k !== TILES).map(k => caches.delete(k))))
-    .then(() => self.clients.claim()));
+    .then(() => self.clients.claim())
+    .then(() => self.clients.matchAll({ type: 'window' }).then(cs => cs.forEach(c => { try { c.navigate(c.url); } catch (x) {} }))));
 });
 self.addEventListener('fetch', e => {
   const req = e.request;
@@ -24,10 +25,8 @@ self.addEventListener('fetch', e => {
     }).catch(() => new Response('', { status: 504 })))));
     return;
   }
-  if (u.origin === self.location.origin) {                // ページ本体：電波があれば最新、なければ保存分
-    const net = new Promise((ok, ng) => { setTimeout(() => ng(new Error('timeout')), 4000);
-      (req.mode === 'navigate' ? fetch(req) : fetch(req.url, { cache: 'no-cache' })).then(ok, ng); });   // config.js などは毎回最新を確認   // 電波が弱いときは4秒で保存分に切替
-    e.respondWith(net.then(res => {
+  if (u.origin === self.location.origin) {                // ページ本体：必ず最新を取りに行く（遅くても待つ）。取れないときだけ保存分
+    e.respondWith(fetch(req.url, { cache: 'no-cache' }).then(res => {
       if (res.ok) { const cp = res.clone(); caches.open(VER).then(c => c.put(req, cp)); }
       return res;
     }).catch(() => caches.match(req, { ignoreSearch: true }).then(r => r || caches.match('./index.html'))));
