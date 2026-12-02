@@ -536,7 +536,7 @@ function locate() {
 }
 
 // ---------- 入力ウィザード ----------
-let cur = null, step = 0, shots = { fukei: null, futa: null }, shotNew = { fukei: false, futa: false }, noPhoto = false, newPos = null;
+let cur = null, step = 0, shots = { fukei: null, futa: null }, shotNew = { fukei: false, futa: false }, noPhoto = false, newPos = null, fromDraft = false;
 const store = {
   get(k) { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } },
   set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} },
@@ -687,19 +687,20 @@ function q(s) { return '「' + (s === '' || s == null || s === '—' ? '空欄' 
 // 台帳（元の属性）と比べて、何を何に変えたかを文章にする
 function autoText() {
   const v = svRead();
+  const tag = fromDraft ? (isNewPt() ? '【新規追加】' : '【元からあったもの】') : '';
   if (isNewPt()) {
     const items = SV.filter(f => v[f.key]).map(f => f.name + '：' + dispSv(f, v));
-    return { kubun: '新規登録', naiyo: items.join('／'), biko: '新規登録' + (items.length ? '（' + items.join('、') + '）' : '') };
+    return { kubun: '新規登録', naiyo: items.join('／'), biko: tag + '新規登録' + (items.length ? '（' + items.join('、') + '）' : '') };
   }
   // タイプ・口径は台帳のコードの意味が分からないため、変更内容には出さない（SURVEY の noDiff）
   // 台帳が空白の項目は「新たに入れた」だけなので、変更として出さない
   const ch = SV.filter(f => !f.noDiff && v[f.key] && String(origOf(cur, f.key) || '').trim() !== '' && v[f.key] !== origOf(cur, f.key));
   const mv = moveText();
-  if (!ch.length && !mv) return { kubun: '修正なし', naiyo: '', biko: '変更なし' };
+  if (!ch.length && !mv) return { kubun: '修正なし', naiyo: '', biko: tag + '変更なし' };
   const k = ch.map(f => f.name + '修正'), n = ch.map(f => f.name + '：' + codeName(f.key, origOf(cur, f.key)) + ' → ' + dispSv(f, v)),
         b = ch.map(f => f.name + 'を' + q(codeName(f.key, origOf(cur, f.key))) + 'から' + q(dispSv(f, v)) + 'に変更');
   if (mv) { k.push('位置移動'); n.push(mv.naiyo); b.push(mv.biko); }
-  return { kubun: k.join('、'), naiyo: n.join('／'), biko: b.join('。') + '。' };
+  return { kubun: k.join('、'), naiyo: n.join('／'), biko: tag + b.join('。') + '。' };
 }
 // ---------- 位置の移動 ----------
 moveLine = null;
@@ -796,6 +797,7 @@ function openPanel(ms, dr, opt) {
   svApply(cur[13]);                       // すでに入っている調査値
   buildWorkers();
   let s = 0;
+  fromDraft = !!cur[11];                  // 一時保存されたものか（本登録のとき備考に明記する）
   const server = !dr && cur[11];          // サーバーに一時保存された内容
   if (server) { dr = cur[11]; }
   if (dr) {
