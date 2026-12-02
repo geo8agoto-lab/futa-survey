@@ -258,23 +258,43 @@
     S.syncing = true; badge();
     const total = S.queue.length;
     let done = 0;
+    const failed = [];        // エラーでスキップした分（端末に残して次回また送る）
+    const failedWhy = [];
     try {
       while (S.queue.length) {
         const op = S.queue[0];
-        msg('ドライブに送信中… ' + (done + 1) + '／' + total + '（画面を閉じないでください）');
-        if (op.fn === 'saveSurvey') {
-          const d = Object.assign({}, op.d, { token: TOKEN });
-          if (S.tmap[d.mslink]) d.mslink = S.tmap[d.mslink];
-          if (op.tmp && S.tmap[op.tmp]) { d.isNew = false; d.mslink = S.tmap[op.tmp]; }   // 途中で止まったときの続き
-          if (/^仮/.test(String(d.mslink))) throw new Error('仮番号 ' + d.mslink + ' の正式なリンクキーが分かりません');
-          const r = await api('saveSurvey', [d]);
-          if (op.tmp) S.tmap[op.tmp] = String(r.mslink);
-        } else if (op.fn === 'resetSurvey') {
-          const ms = S.tmap[op.ms] || op.ms;
-          if (!/^仮/.test(ms)) await api('resetSurvey', [ms, TOKEN]);
+        msg('ドライブに送信中… ' + (done + failed.length + 1) + '／' + total + '（画面を閉じないでください）');
+        try {
+          if (op.fn === 'saveSurvey') {
+            const d = Object.assign({}, op.d, { token: TOKEN });
+            if (S.tmap[d.mslink]) d.mslink = S.tmap[d.mslink];
+            if (op.tmp && S.tmap[op.tmp]) { d.isNew = false; d.mslink = S.tmap[op.tmp]; }   // 途中で止まったときの続き
+            if (/^仮/.test(String(d.mslink))) throw new Error('仮番号 ' + d.mslink + ' の正式なリンクキーが分かりません');
+            const r = await api('saveSurvey', [d]);
+            if (op.tmp) S.tmap[op.tmp] = String(r.mslink);
+          } else if (op.fn === 'resetSurvey') {
+            const ms = S.tmap[op.ms] || op.ms;
+            if (!/^仮/.test(ms)) await api('resetSurvey', [ms, TOKEN]);
+          }
+          S.queue.shift(); done++;
+        } catch (e) {
+          const m = String(e.message || e);
+          if (m.indexOf('LOGIN_REQUIRED') >= 0) throw e;   // ログイン切れは全体を止める
+          S.queue.shift();
+          failed.push(op);
+          failedWhy.push((op.tmp || (op.d && op.d.mslink) || op.ms || '不明') + '：' + m);
         }
-        S.queue.shift(); done++;
         await saveAll();
+      }
+      // スキップした分は端末に残す（キューの先頭に戻す。次回の更新でまた送る）
+      if (failed.length) S.queue = failed.concat(S.queue);
+      await saveAll();
+      if (failed.length) {
+        // スキップ分があるときは取り込み直しをしない（端末の表示が消えないように）
+        S.syncing = false; badge();
+        load();
+        msg('ドライブに更新しました（' + done + '件）。' + failed.length + '件はエラーでスキップしました（' + failedWhy.join('／') + '）。スキップした分は端末に残っています', 8000);
+        return;
       }
       msg('最新の状況をドライブから取り込み中…');
       const r = await api('getMapData', [TOKEN]);
@@ -286,6 +306,8 @@
       load();
       setTimeout(() => msg(done ? 'ドライブに更新しました（' + done + '件）' : '最新の状況を取り込みました', 3000), 400);
     } catch (e) {
+      // ログイン切れなどで全体が止まったとき：スキップ分をキューに戻してから終わる
+      if (failed.length) { S.queue = failed.concat(S.queue); await saveAll(); }
       S.syncing = false; badge();
       const m = String(e.message || e);
       if (m.indexOf('LOGIN_REQUIRED') >= 0) {
