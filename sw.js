@@ -1,5 +1,5 @@
 // 蓋調査マップ 端末版：電波がなくてもページと保存した地図を開けるようにする
-const VER = 'futa-app-v19.3';
+const VER = 'futa-app-v19.4';
 const TILES = 'futa-tiles';
 const ASSETS = ['./', './index.html', './device.js', './config.js', './leaflet.js', './leaflet.css', './manifest.json',
   './icon-192.png', './icon-512.png', './images/layers.png', './images/layers-2x.png',
