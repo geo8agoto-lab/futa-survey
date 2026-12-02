@@ -17,13 +17,19 @@
     });
     return dbp;
   }
-  async function kget(k) {
+  async function kgetRaw(k) {
     const d = await db();
     return new Promise((ok, ng) => { const q = d.transaction(ST).objectStore(ST).get(k); q.onsuccess = () => ok(q.result); q.onerror = () => ng(q.error); });
   }
-  async function kset(k, v) {
+  async function kget(k) {   // 接続が閉じかけていたら、つなぎ直して1回だけやり直す
+    try { return await kgetRaw(k); } catch (e) { if (/closing|InvalidState/i.test(String(e && e.message || e))) { dbp = null; return await kgetRaw(k); } throw e; }
+  }
+  async function ksetRaw(k, v) {
     const d = await db();
     return new Promise((ok, ng) => { const t = d.transaction(ST, 'readwrite'); t.objectStore(ST).put(v, k); t.oncomplete = () => ok(); t.onerror = () => ng(t.error); });
+  }
+  async function kset(k, v) {   // 接続が閉じかけていたら、つなぎ直して1回だけやり直す
+    try { return await ksetRaw(k, v); } catch (e) { if (/closing|InvalidState/i.test(String(e && e.message || e))) { dbp = null; return await ksetRaw(k, v); } throw e; }
   }
   try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) {}
 
