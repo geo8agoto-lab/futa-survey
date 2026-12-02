@@ -269,9 +269,18 @@
             const d = Object.assign({}, op.d, { token: TOKEN });
             if (S.tmap[d.mslink]) d.mslink = S.tmap[d.mslink];
             if (op.tmp && S.tmap[op.tmp]) { d.isNew = false; d.mslink = S.tmap[op.tmp]; }   // 途中で止まったときの続き
-            if (/^仮/.test(String(d.mslink))) throw new Error('仮番号 ' + d.mslink + ' の正式なリンクキーが分かりません');
+            let tmpKey = op.tmp || null;
+            if (/^仮/.test(String(d.mslink))) {
+              const lp = ptOf(d.mslink);
+              if (!d.temp && lp && lp[5] === '新規') {
+                // 端末で作った新規の人孔が仮番号のまま送られようとした場合は、新規登録として送り直して正式なリンクキーを採番してもらう
+                tmpKey = String(d.mslink); d.isNew = true; d.mslink = '';
+              } else {
+                throw new Error('仮番号 ' + d.mslink + ' の正式なリンクキーが分かりません');
+              }
+            }
             const r = await api('saveSurvey', [d]);
-            if (op.tmp) S.tmap[op.tmp] = String(r.mslink);
+            if (tmpKey) S.tmap[tmpKey] = String(r.mslink);
           } else if (op.fn === 'resetSurvey') {
             const ms = S.tmap[op.ms] || op.ms;
             if (!/^仮/.test(ms)) await api('resetSurvey', [ms, TOKEN]);
