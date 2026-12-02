@@ -30,17 +30,18 @@
   // data: サーバーの getMapData と同じ形（端末での入力を反映済み）
   // queue: まだドライブに送っていない操作（登録・一時保存・未調査に戻す）。写真もここに入る
   // tmap: 端末で新規登録した仮番号 → 採番されたリンクキー
-  const S = { data: null, queue: [], seq: 0, tmap: {}, ready: null, syncing: false };
+  const S = { data: null, queue: [], seq: 0, tmap: {}, me: '', ready: null, syncing: false };
   S.ready = (async () => {
     try {
       S.data = (await kget('data')) || null;
       S.queue = (await kget('queue')) || [];
       S.seq = (await kget('seq')) || 0;
       S.tmap = (await kget('tmap')) || {};
+      S.me = (await kget('me')) || '';
     } catch (e) { alert('この端末に保存できません（プライベートブラウズでは使えません）：' + e.message); }
   })();
   async function saveAll() {
-    await kset('data', S.data); await kset('queue', S.queue); await kset('seq', S.seq); await kset('tmap', S.tmap);
+    await kset('data', S.data); await kset('queue', S.queue); await kset('seq', S.seq); await kset('tmap', S.tmap); await kset('me', S.me || '');
     badge();
   }
 
@@ -149,12 +150,15 @@
 
   // ---------- google.script.run の代わり（端末の中で処理） ----------
   const LOCAL = {
-    async login(id, pw) { return api('login', [id, pw]); },
-    async logout(token) { try { await api('logout', [token]); } catch (e) {} return true; },
+    async login(id, pw) { const r = await api('login', [id, pw]); if (r && r.name) { S.me = r.name; await saveAll(); } return r; },
+    async logout(token) { try { await api('logout', [token]); } catch (e) {} S.me = ''; await saveAll(); return true; },
 
     async getMapData(token) {
       await S.ready;
-      if (S.data) return JSON.stringify(S.data);
+      if (S.data) {
+        if (S.me && S.data.me !== S.me) { S.data.me = S.me; await saveAll(); }   // 端末に残っているデータは前にログインした人の名前のままなので差し替える
+        return JSON.stringify(S.data);
+      }
       // まだ端末にデータがない → 電波があればドライブから取り込む
       if (navigator.onLine === false) throw new Error('この端末にまだ人孔データがありません。電波のある所で開いてください');
       const r = await api('getMapData', [token]);
