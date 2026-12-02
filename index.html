@@ -687,7 +687,7 @@ function q(s) { return '「' + (s === '' || s == null || s === '—' ? '空欄' 
 // 台帳（元の属性）と比べて、何を何に変えたかを文章にする
 function autoText() {
   const v = svRead();
-  const tag = fromDraft ? (isNewPt() ? '【新規追加】' : '【元からあったもの】') : '';
+  const tag = isNewPt() ? '【新規追加】' : (fromDraft ? '【元からあったもの】' : '');
   const origNote = (fromDraft && draftOrig) ? '（一時保存前は' + draftOrig + '）' : '';
   if (isNewPt()) {
     const items = SV.filter(f => v[f.key]).map(f => f.name + '：' + dispSv(f, v));
@@ -1011,7 +1011,7 @@ function tempSave() {
   btn.disabled = true; btn.textContent = '保存中…';
   const dr = draftObj();
   const prevOrig = (cur[11] && cur[11].origStatus) || '';
-  dr.origStatus = (cur[4] && cur[4] !== '一時保存') ? '本登録済み（' + cur[4] + '）' : (prevOrig || (isNewPt() ? '' : '未調査'));
+  dr.origStatus = (isNewPt() && cur[4] && cur[4] !== '一時保存') ? '新規登録（' + cur[4] + '）' : ((cur[4] && cur[4] !== '一時保存') ? '本登録済み（' + cur[4] + '）' : (prevOrig || (isNewPt() ? '' : '未調査')));
   google.script.run
     .withSuccessHandler(r => {
       const p = cur;
