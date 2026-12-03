@@ -482,6 +482,9 @@ function load() {
       DATA.pts.forEach(p => { p[0] = String(p[0]); if (!p[P_FIX]) p[P_FIX] = {}; });
       DATA.pts.forEach(p => { if (!p[13]) p[13] = {}; });
       SV = DATA.survey || [];
+      // 耐荷重の選択肢に「なし」（コード 00）を先頭に追加する
+      const tf = SV.find(f => f.key === 't_syu');
+      if (tf && !tf.opts.some(o => o[0] === '00')) tf.opts.unshift(['00', '00：なし']);
       draw();
       msg('最新の状況を表示しました', 1500);
       if (first) {
@@ -553,8 +556,9 @@ function buildSvForm() {
     return '<div class="fld" id="F_' + f.key + '"><div class="lbl"><span>' + esc(f.name) + ' ' +
       (f.req ? '<span class="req">必須</span>' : '<span class="opt">任意</span>') + '</span>' +
       '<span class="orig">台帳：' + esc(orig) + '</span></div>' +
-      '<div class="selrow"><select id="S_' + f.key + '" onchange="svChange()">' + opts + '</select>' +
+      '<div class="selrow"' + (f.key === 't_syu' ? ' id="R_t_syu"' : '') + '><select id="S_' + f.key + '" onchange="svChange()">' + opts + '</select>' +
       (isNewPt() || f.showIf ? '' : '<button type="button" class="nochg" id="N_' + f.key + '" onclick="noChange(\'' + f.key + '\')">変更なし</button>') + '</div>' +
+      (f.key === 't_syu' && !isNewPt() ? '<div id="G_t_syu" style="display:none;margin-top:6px"><div style="font-size:13px;color:#555;margin-bottom:6px">台帳のままでいいですか？</div><div style="display:flex;gap:6px"><button type="button" class="nochg" style="flex:1" onclick="tsyuNoChange()">変更なし</button><button type="button" class="nochg" style="flex:1" onclick="tsyuOther()">他を選ぶ</button></div></div>' : '') +
       (f.other ? '<input type="text" class="other" id="O_' + f.key + '" placeholder="その他の内容を記入" oninput="svChange()">' : '') +
       (f.hint ? '<div class="hint">' + esc(f.hint) + '</div>' : '') + '</div>';
   }).join('');
@@ -576,6 +580,29 @@ function noChange(key) {
   el.value = c;
   if ($('O_' + key)) $('O_' + key).value = '';
   svChange();
+}
+// 耐荷重は最初に「変更なし／他を選ぶ」を聞く（他を選ぶと一覧が出て、先頭は「なし」）
+function tsyuGateInit() {
+  const g = $('G_t_syu'), row = $('R_t_syu'), el = $('S_t_syu');
+  if (!g || !row || !el) return;
+  const f = SV.find(x => x.key === 't_syu');
+  const c = f ? ledgerCode(f) : '';
+  const show = !isNewPt() && !!c && el.value === c;
+  g.style.display = show ? '' : 'none';
+  row.style.display = show ? 'none' : '';
+}
+function tsyuNoChange() {
+  noChange('t_syu');
+  const g = $('G_t_syu'), row = $('R_t_syu');
+  if (g) g.style.display = 'none';
+  if (row) row.style.display = '';
+}
+function tsyuOther() {
+  const el = $('S_t_syu');
+  if (el) { el.value = ''; svChange(); }
+  const g = $('G_t_syu'), row = $('R_t_syu');
+  if (g) g.style.display = 'none';
+  if (row) row.style.display = '';
 }
 // 出す・出さない（口径枝番は口径 02：300 のときだけ）
 function shown(f) {
@@ -814,6 +841,7 @@ function openPanel(ms, dr, opt) {
   draftOrig = (dr && dr.origStatus) || '';
   if (draftOrig) $('pSub').textContent += '　（一時保存前：' + draftOrig + '）';
   prefillLedger();                        // 未入力の項目は台帳の値から
+  tsyuGateInit();                         // 耐荷重は「変更なし／他を選ぶ」から始める
   const ids = cur[12] || {};
   if ((server || opt.attrOnly) && (ids.fukei || ids.futa)) {
     google.script.run.withSuccessHandler(ph => {
