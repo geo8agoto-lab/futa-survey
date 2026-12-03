@@ -334,7 +334,8 @@
           const ms = String(lp[0]);
           if (/^仮/.test(ms) && S.tmap[ms]) return;   // 採番済みの新規分はサーバー側にある
           const fp = fmap[ms];
-          const same = fp && String(fp[4] || '') === String(lp[4] || '') && JSON.stringify(fp[11] || null) === JSON.stringify(lp[11] || null) && JSON.stringify(fp[13] || {}) === JSON.stringify(lp[13] || {});
+          // サーバーに届いているかの判定は、状態と「下書き・調査データがあるか」だけで見る（細かい表記の違いで送り直しを繰り返さない）
+          const same = !!fp && String(fp[4] || '') === String(lp[4] || '') && (!lp[11] || !!fp[11]) && (!(lp[13] && Object.keys(lp[13]).length) || !!(fp[13] && Object.keys(fp[13]).length));
           if (same) return;
           if (fp) { fp[4] = lp[4]; fp[11] = lp[11]; fp[13] = lp[13]; fp[14] = 1; }
           else fresh.pts.push(lp);
