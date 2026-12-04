@@ -389,7 +389,7 @@
 <script src="config.js"></script>
 <script src="device.js?v=20261203f"></script>
 <script>
-const VERSION = '端末版 v19.6';
+const VERSION = '端末版 v19.7';
 const PHOTO_MAX = 1280;   // 写真の長辺(px)。小さいほど送信が速い
 const PHOTO_Q = 0.8;     // JPEG画質
 const COLORS = [
@@ -1150,7 +1150,7 @@ function chkTargets() {
     if (s === '一時保存') dr.push(p);
     else if (s && CHK_DONE.indexOf(s) < 0) reg.push(p);
   });
-  const dkey = p => String(((p[13] || {})._date) || '9999');
+  const dkey = p => { const d = String(((p[13] || {})._date) || '').replace(/\D/g, ''); return d ? (d + '000000000000').slice(0, 12) : '999999999999'; };
   reg.sort((a, b) => dkey(a).localeCompare(dkey(b)) || String(a[1] || '').localeCompare(String(b[1] || '')));
   dr.sort((a, b) => String(a[1] || '').localeCompare(String(b[1] || '')));
   return reg.concat(dr);
@@ -1168,7 +1168,7 @@ function renderChkList() {
   $('chkConfirm').style.display = 'none'; $('ccBtns').style.display = 'none';
   $('chkItems').style.display = 'block';
   const nReg = chkList.filter(p => p[4] !== '一時保存').length;
-  $('chkCount').textContent = chkList.length ? '残り ' + chkList.length + ' 件（登録 ' + nReg + ' 件・一時保存 ' + (chkList.length - nReg) + ' 件）　登録した順に並んでいます' : 'チェック待ちはありません';
+  $('chkCount').textContent = chkList.length ? '残り ' + chkList.length + ' 件（登録 ' + nReg + ' 件・一時保存 ' + (chkList.length - nReg) + ' 件）　古い調査日から順に並んでいます' : 'チェック待ちはありません';
   $('chkItems').innerHTML = chkList.map((p, i) => {
     const sv = p[13] || {}, hasPh = p[12] && (p[12].fukei || p[12].futa);
     return '<div class="li" onclick="chkOpen(' + i + ')">' +
