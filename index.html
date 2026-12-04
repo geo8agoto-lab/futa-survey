@@ -1148,7 +1148,7 @@ function chkTargets() {
   return reg.concat(dr);
 }
 function openChk() {
-  if (!window.DATA || !DATA.pts) return;
+  if (!DATA || !DATA.pts) return;
   chkList = chkTargets(); chkIdx = -1; chkPt = null;
   renderChkList();
   $('chk').classList.add('open');
