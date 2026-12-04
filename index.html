@@ -77,6 +77,19 @@
   #list { position: fixed; left: 0; right: 0; bottom: 0; height: 60vh; z-index: 1800; background: #fff; display: none;
           flex-direction: column; border-radius: 14px 14px 0 0; box-shadow: 0 -4px 16px rgba(0,0,0,.25); }
   #list.open { display: flex; }
+  #chk { position: fixed; left: 0; right: 0; bottom: 0; height: 82vh; z-index: 1900; background: #fff; display: none;
+         flex-direction: column; border-radius: 14px 14px 0 0; box-shadow: 0 -4px 16px rgba(0,0,0,.25); }
+  #chk.open { display: flex; }
+  #chkItems { flex: 1; overflow-y: auto; }
+  #chkDetail { flex: 1; overflow-y: auto; padding: 10px 14px; display: none; }
+  .chkimg { width: 100%; border-radius: 8px; background: #eee; }
+  .chkcap { font-size: 13px; color: #666; margin: 2px 0 8px; }
+  .chkbtns { display: flex; gap: 8px; padding: 10px 14px; border-top: 1px solid #ddd; }
+  .chkbtns button { flex: 1; font-size: 17px; padding: 14px 6px; border: 0; border-radius: 8px; color: #fff; }
+  .hist { font-size: 13px; color: #444; line-height: 1.7; }
+  @media (orientation: landscape) and (min-width: 700px) {
+    #chk { top: 0; right: auto; height: auto; width: 38vw; min-width: 400px; border-radius: 0; box-shadow: 4px 0 16px rgba(0,0,0,.25); }
+  }
   .lhead { padding: 10px 14px; border-bottom: 1px solid #ddd; }
   .lctl { display: flex; gap: 6px; margin-top: 8px; }
   .lctl input { flex: 1; min-width: 0; } .lctl select { width: auto; }
@@ -185,6 +198,7 @@
   <input id="q" placeholder="人孔番号 または mslink" enterkeyhint="search">
   <button onclick="search()">検索</button>
   <button onclick="openList()">リスト</button>
+  <button onclick="openChk()" style="background:#0f766e">✓チェック</button>
   <button id="bNew" onclick="startNew()" style="background:#1565c0">＋新規</button>
   <button onclick="locate()">現在地</button>
   <button onclick="load()">更新</button>
@@ -224,6 +238,33 @@
     <div id="lcount" style="font-size:13px;color:#666;margin-top:4px"></div>
   </div>
   <div id="litems"></div>
+</div>
+
+<div id="chk">
+  <div class="lhead">
+    <div style="display:flex;justify-content:space-between;align-items:center">
+      <b style="font-size:18px">社内チェック</b><button class="lclose" onclick="closeChk()">×</button>
+    </div>
+    <div id="chkCount" style="font-size:13px;color:#666;margin-top:4px"></div>
+  </div>
+  <div id="chkItems"></div>
+  <div id="chkDetail">
+    <button type="button" class="lclose" style="width:auto;padding:0 12px;font-size:15px" onclick="chkBack()">← 一覧に戻る</button>
+    <h3 id="cdBan" style="margin:10px 0 2px"></h3>
+    <div id="cdSub" style="font-size:13px;color:#666"></div>
+    <img class="chkimg" id="cdFuta" style="display:none"><div class="chkcap">蓋アップ</div>
+    <img class="chkimg" id="cdFukei" style="display:none"><div class="chkcap">全景</div>
+    <div id="cdNoPhoto" style="color:#888;font-size:14px;display:none">写真はありません</div>
+    <table class="ledger" id="cdTable" style="width:100%;margin-top:6px"></table>
+    <label class="t">履歴</label>
+    <div class="hist" id="cdHist">（まだありません）</div>
+    <div style="height:8px"></div>
+    <button type="button" id="cdNext" class="lclose" style="width:auto;padding:0 12px;font-size:15px" onclick="chkSkip()">次へ（付けないで進む）→</button>
+  </div>
+  <div class="chkbtns" id="chkBtns" style="display:none">
+    <button type="button" id="cdOk" style="background:#0f766e" onclick="chkMark('完全完了')">完全完了にする</button>
+    <button type="button" id="cdNg" style="background:#d81b60" onclick="chkMark('不明あり')">不明ありにする</button>
+  </div>
 </div>
 
 <div id="panel">
@@ -290,6 +331,8 @@
         </select>
         <label class="t">調査メモ</label>
         <textarea id="pMemo" rows="2" oninput="saveDraft()"></textarea>
+        <label class="t">履歴</label>
+        <div class="hist" id="pHist">（まだありません）</div>
       </details>
     </div>
 
@@ -822,6 +865,7 @@ function openPanel(ms, dr, opt) {
     '<br><b>人孔番号</b>' + esc(banOf(cur) || '—') + '<br><b>調査日</b>' + TODAY + '（自動）';
   $('pStatus').value = (cur[4] && cur[4] !== '一時保存') ? cur[4] : '撮影完了';
   $('pMemo').value = '';
+  $('pHist').innerHTML = ((cur[13] && cur[13]._hist) || []).length ? (cur[13]._hist).map(esc).join('<br>') : '（まだありません）';
   ['iFukei', 'iFuta'].forEach(id => { $(id).style.display = 'none'; $(id).src = ''; });
   $('tFuta').src = ''; $('okPhotos').style.display = 'none';
   document.querySelectorAll('#panel input[type=file]').forEach(i => i.value = '');
@@ -1007,12 +1051,16 @@ function send() {
   btn.disabled = true; btn.textContent = '登録中…';
   const a = autoText();
   const pos = { lat: cur[2], lon: cur[3] };
+  const vsv = svRead();
+  const hist = ((cur[13] && cur[13]._hist) || []).concat((cur[11] && cur[11].sv && cur[11].sv._hist) || []);
+  hist.push(histLine(a.biko + '（状態：' + ($('pStatus').value || '未調査') + '）'));
+  vsv._hist = hist.slice(-30);
   const d = {
     pos: (!isNewPt() && newPos) ? newPos : null,
     mslink: cur[0] === 'NEW' ? '' : cur[0], isNew: cur[0] === 'NEW', newLat: pos.lat, newLon: pos.lon,
     status: $('pStatus').value, biko: a.biko, memo: $('pMemo').value.trim(), chosain: $('pChosain').value === '__new' ? '' : $('pChosain').value,
     fukei: shotNew.fukei ? shots.fukei : null, futa: shotNew.futa ? shots.futa : null,
-    sv: svRead(), shusei: a.kubun, shuseiNaiyo: a.naiyo, missing: missingReq().join('、'),
+    sv: vsv, shusei: a.kubun, shuseiNaiyo: a.naiyo, missing: missingReq().join('、'),
   };
   google.script.run
     .withSuccessHandler(r => {
@@ -1042,6 +1090,7 @@ function tempSave() {
   const btn = $('bTemp');
   btn.disabled = true; btn.textContent = '保存中…';
   const dr = draftObj();
+  dr.sv = Object.assign({}, dr.sv, { _hist: [histLine('一時保存')] });
   const prevOrig = (cur[11] && cur[11].origStatus) || '';
   dr.origStatus = (isNewPt() && cur[4] && cur[4] !== '一時保存') ? '新規登録（' + cur[4] + '）' : ((cur[4] && cur[4] !== '一時保存') ? '本登録済み（' + cur[4] + '）' : (prevOrig || (isNewPt() ? '' : '未調査')));
   google.script.run
@@ -1062,6 +1111,122 @@ function tempSave() {
     .saveSurvey({ token: TOKEN, temp: true, mslink: cur[0] === 'NEW' ? '' : cur[0], isNew: cur[0] === 'NEW',
                   newLat: cur[2], newLon: cur[3], chosain: dr.chosain, draft: dr,
                   fukei: shotNew.fukei ? shots.fukei : null, futa: shotNew.futa ? shots.futa : null });
+}
+
+
+// ---------- 社内チェック（登録・一時保存を順に確認する） ----------
+function histLine(text) {
+  const n = new Date(), pad = x => String(x).padStart(2, '0');
+  return n.getFullYear() + '-' + pad(n.getMonth() + 1) + '-' + pad(n.getDate()) + ' ' + pad(n.getHours()) + ':' + pad(n.getMinutes()) +
+    '　' + (DATA.me || '') + '：' + text;
+}
+const CHK_DONE = ['完全完了（社内チェック済）', '不明あり（社内チェック済）'];
+let chkList = [], chkIdx = -1, chkPt = null;
+function chkTargets() {
+  const reg = [], dr = [];
+  (DATA.pts || []).forEach(p => {
+    const s = p[4] || '';
+    if (s === '一時保存') dr.push(p);
+    else if (s && CHK_DONE.indexOf(s) < 0) reg.push(p);
+  });
+  const dkey = p => String(((p[13] || {})._date) || '9999');
+  reg.sort((a, b) => dkey(a).localeCompare(dkey(b)) || String(a[1] || '').localeCompare(String(b[1] || '')));
+  dr.sort((a, b) => String(a[1] || '').localeCompare(String(b[1] || '')));
+  return reg.concat(dr);
+}
+function openChk() {
+  if (!window.DATA || !DATA.pts) return;
+  chkList = chkTargets(); chkIdx = -1; chkPt = null;
+  renderChkList();
+  $('chk').classList.add('open');
+}
+function closeChk() { $('chk').classList.remove('open'); chkPt = null; }
+function renderChkList() {
+  chkPt = null;
+  $('chkDetail').style.display = 'none'; $('chkBtns').style.display = 'none';
+  $('chkItems').style.display = 'block';
+  const nReg = chkList.filter(p => p[4] !== '一時保存').length;
+  $('chkCount').textContent = chkList.length ? '残り ' + chkList.length + ' 件（登録 ' + nReg + ' 件・一時保存 ' + (chkList.length - nReg) + ' 件）　登録した順に並んでいます' : 'チェック待ちはありません';
+  $('chkItems').innerHTML = chkList.map((p, i) => {
+    const sv = p[13] || {}, hasPh = p[12] && (p[12].fukei || p[12].futa);
+    return '<div class="li" onclick="chkOpen(' + i + ')">' +
+      '<span class="dot" style="background:' + colorOf(p[4]) + ';flex:0 0 auto"></span>' +
+      '<div style="flex:1;min-width:0"><b>' + esc(p[1] || '（人孔番号なし）') + '</b>　' + esc(p[4] || '') +
+      '<div style="font-size:12px;color:#888">' + esc(sv._date || '') + (sv._worker ? '　' + esc(sv._worker) : '') + '　リンクキー ' + esc(p[0]) + '</div></div>' +
+      (hasPh ? '<span>📷</span>' : '') + '<span style="color:#999">›</span></div>';
+  }).join('');
+}
+function chkVals(p) {
+  const v = { _other: Object.assign({}, ((p[13] || {})._other) || {}) };
+  SV.forEach(f => { if (p[13] && p[13][f.key] != null) v[f.key] = p[13][f.key]; });
+  if (p[11] && p[11].sv) SV.forEach(f => { if (p[11].sv[f.key]) v[f.key] = p[11].sv[f.key]; });
+  return v;
+}
+function chkHist(p) {
+  return ((p[13] && p[13]._hist) || []).concat((p[11] && p[11].sv && p[11].sv._hist) || []);
+}
+function chkOpen(i) {
+  chkIdx = i; chkPt = chkList[i];
+  const p = chkPt; if (!p) { renderChkList(); return; }
+  $('chkItems').style.display = 'none';
+  $('chkDetail').style.display = 'block'; $('chkBtns').style.display = 'flex';
+  $('cdOk').disabled = $('cdNg').disabled = false;
+  $('cdBan').textContent = p[1] || '（人孔番号なし）';
+  const sv = p[13] || {};
+  $('cdSub').textContent = 'リンクキー ' + p[0] + '　現在：' + (p[4] || '未調査') + (sv._date ? '　調査日 ' + sv._date : '') + (sv._worker ? '　調査者 ' + sv._worker : '');
+  const v = chkVals(p);
+  $('cdTable').innerHTML = SV.map(f => {
+    const c = v[f.key]; if (!c) return '';
+    return '<tr><th>' + esc(f.name) + '</th><td>' + esc(codeName(f.key, c) + (v._other && v._other[f.key] ? '（' + v._other[f.key] + '）' : '')) + '</td></tr>';
+  }).join('') + ((sv._lat && sv._lon) ? '<tr><th>位置</th><td>移動あり（' + esc(sv._lat) + ', ' + esc(sv._lon) + '）</td></tr>' : '') +
+    ((p[11] && p[11].memo) ? '<tr><th>メモ</th><td>' + esc(p[11].memo) + '</td></tr>' : '');
+  const h = chkHist(p);
+  $('cdHist').innerHTML = h.length ? h.map(esc).join('<br>') : '（まだありません）';
+  ['cdFuta', 'cdFukei'].forEach(id => { $(id).style.display = 'none'; $(id).src = ''; });
+  $('cdNoPhoto').style.display = 'none';
+  const ids = p[12] || {};
+  if (ids.fukei || ids.futa) {
+    google.script.run.withSuccessHandler(ph => {
+      if (chkPt !== p) return;
+      if (ph.futa) { $('cdFuta').src = 'data:image/jpeg;base64,' + ph.futa; $('cdFuta').style.display = 'block'; }
+      if (ph.fukei) { $('cdFukei').src = 'data:image/jpeg;base64,' + ph.fukei; $('cdFukei').style.display = 'block'; }
+      if (!ph.futa && !ph.fukei) $('cdNoPhoto').style.display = 'block';
+    }).withFailureHandler(() => { if (chkPt === p) $('cdNoPhoto').style.display = 'block'; }).getPhotos(ids, TOKEN);
+  } else $('cdNoPhoto').style.display = 'block';
+  $('chkDetail').scrollTop = 0;
+}
+function chkBack() { chkList = chkTargets(); renderChkList(); }
+function chkSkip() { if (chkIdx + 1 < chkList.length) chkOpen(chkIdx + 1); else chkBack(); }
+function chkMark(label) {
+  const p = chkPt; if (!p) return;
+  $('cdOk').disabled = $('cdNg').disabled = true;
+  const status = label + '（社内チェック済）';
+  const v = chkVals(p);
+  const hist = chkHist(p); hist.push(histLine('社内チェック：' + label));
+  v._hist = hist.slice(-30);
+  const dr = p[11];
+  const d = {
+    pos: (dr && dr.newPos) ? dr.newPos : null,
+    mslink: p[0] === 'NEW' ? '' : p[0], isNew: p[0] === 'NEW', newLat: p[2], newLon: p[3],
+    status: status, biko: '社内チェック：' + label, memo: dr ? (dr.memo || '') : '',
+    chosain: (dr && dr.chosain) || (p[13] || {})._worker || '',
+    fukei: null, futa: null, sv: v, shusei: '社内チェック', shuseiNaiyo: label, missing: '',
+  };
+  google.script.run
+    .withSuccessHandler(r => {
+      p[4] = r.status; p[11] = null; p[12] = r.ids || p[12]; p[13] = r.sv || p[13];
+      if (!d.status) p[4] = '';
+      draw();
+      msg('チェックしました：' + (p[1] || 'リンクキー ' + p[0]) + ' → ' + label, 2000);
+      chkList = chkTargets();
+      if (chkIdx < chkList.length) chkOpen(chkIdx); else renderChkList();
+    })
+    .withFailureHandler(e => {
+      $('cdOk').disabled = $('cdNg').disabled = false;
+      if (needLogin(e)) { showLogin('ログインの期限が切れました。ログイン後にチェックを続けてください'); return; }
+      msg('チェックを登録できませんでした：' + e.message, 3500);
+    })
+    .saveSurvey(Object.assign(d, { token: TOKEN }));
 }
 
 // ---- 入力途中の保存・復元（カメラ起動中にページが再読み込みされても戻れる）----
