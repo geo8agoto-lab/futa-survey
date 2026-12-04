@@ -285,6 +285,8 @@
           <option>要再調査（撮影あり）</option>
           <option>確認不可（駐車車両等）</option>
           <option>蓋が見当たらない</option>
+          <option>完全完了（社内チェック済）</option>
+          <option>不明あり（社内チェック済）</option>
         </select>
         <label class="t">調査メモ</label>
         <textarea id="pMemo" rows="2" oninput="saveDraft()"></textarea>
@@ -331,6 +333,8 @@ const COLORS = [
   ['一時保存', '#f59e0b', s => s === '一時保存'],
   ['新規登録', '#1565c0', s => false],
   ['撮影完了', '#1e963c', s => s === '撮影完了'],
+  ['完全完了', '#0f766e', s => s.indexOf('完全完了') === 0],
+  ['不明あり', '#d81b60', s => s.indexOf('不明あり') === 0],
   ['要再調査', '#8c3cc8', s => s.indexOf('要再調査') === 0],
   ['確認不可・所在不明', '#787878', s => s.indexOf('確認不可') === 0 || s === '蓋が見当たらない'],
 ];
