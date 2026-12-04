@@ -238,7 +238,7 @@
       <input id="lq" placeholder="人孔番号・mslinkで絞り込み" oninput="renderList()">
       <select id="lst" onchange="renderList()">
         <option value="未調査">未調査</option><option value="一時保存">一時保存</option>
-        <option value="済">調査済み</option><option value="新規">新規登録</option><option value="">すべて</option>
+        <option value="済">調査済み</option><option value="チェック済み">チェック済み</option><option value="新規">新規登録</option><option value="">すべて</option>
       </select>
       <select id="lsort" onchange="sortChange()">
         <option value="near">近い順</option><option value="ban">人孔番号順</option>
@@ -389,7 +389,7 @@
 <script src="config.js"></script>
 <script src="device.js?v=20261203f"></script>
 <script>
-const VERSION = '端末版 v19.7';
+const VERSION = '端末版 v19.8';
 const PHOTO_MAX = 1280;   // 写真の長辺(px)。小さいほど送信が速い
 const PHOTO_Q = 0.8;     // JPEG画質
 const COLORS = [
@@ -1435,6 +1435,7 @@ function renderList() {
     if (st === '未調査' && p[4] !== '') return false;
     if (st === '一時保存' && p[4] !== '一時保存') return false;
     if (st === '済' && (p[4] === '' || p[4] === '一時保存')) return false;
+    if (st === 'チェック済み' && p[4] !== '完全完了（社内チェック済）' && p[4] !== '不明あり（社内チェック済）') return false;
     if (st === '新規' && p[5] !== '新規') return false;
     if (qv) { const b = String(banOf(p)).toUpperCase(); if (b.indexOf(qv) < 0 && p[0].indexOf(qv) < 0) return false; }
     return true;
@@ -1448,8 +1449,10 @@ function renderList() {
     const d = distM(p);
     const col = (p[5] === '新規' && p[4] !== '一時保存') ? '#1565c0' : colorOf(p[4]);
     const ty = svOf(p, 'type') || origOf(p, 'type');
+    const tag = p[4] === '完全完了（社内チェック済）' ? '<span style="background:#212121;color:#fff;border-radius:4px;padding:1px 7px;font-size:12px;margin-left:6px">✓ 完全完了</span>'
+      : (p[4] === '不明あり（社内チェック済）' ? '<span style="background:#795548;color:#fff;border-radius:4px;padding:1px 7px;font-size:12px;margin-left:6px">不明あり</span>' : '');
     return '<div class="li" data-ms="' + p[0] + '"><span class="dot" style="background:' + col + '"></span>' +
-      '<div><div class="t1">' + esc(banOf(p) || '（人孔番号なし）') + '</div>' +
+      '<div><div class="t1">' + esc(banOf(p) || '（人孔番号なし）') + tag + '</div>' +
       '<div class="t2">リンクキー ' + p[0] + '　' + (p[4] || '未調査') + (ty ? '　' + esc(ty) : '') + '</div></div>' +
       (d != null ? '<div class="dist">' + (d < 1000 ? Math.round(d) + 'm' : (d / 1000).toFixed(1) + 'km') + '</div>' : '') + '</div>';
   }).join('');
