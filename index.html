@@ -83,6 +83,10 @@
   #chkItems { flex: 1; overflow-y: auto; min-height: 0; }
   #chkDetail { flex: 1; overflow-y: auto; padding: 10px 14px; display: none; min-height: 0; }
   #chkConfirm { flex: 1; display: none; flex-direction: column; min-height: 0; }
+  #zoom { position: fixed; inset: 0; background: rgba(0,0,0,.93); z-index: 3000; display: none; align-items: center; justify-content: center; }
+  #zoom.open { display: flex; }
+  #zoom img { max-width: 100%; max-height: 100%; }
+  #zoom .zclose { position: absolute; top: 14px; right: 14px; background: #fff; border: 0; border-radius: 6px; font-size: 20px; width: 44px; height: 40px; }
   #ccBody { flex: 1; overflow-y: auto; padding: 10px 14px; min-height: 0; }
   #ccBody .chg { background: #fff3cd; }
   .chkimg { width: 100%; border-radius: 8px; background: #eee; }
@@ -255,8 +259,8 @@
     <button type="button" class="lclose" style="width:auto;padding:0 12px;font-size:15px" onclick="chkBack()">← 一覧に戻る</button>
     <h3 id="cdBan" style="margin:10px 0 2px"></h3>
     <div id="cdSub" style="font-size:13px;color:#666"></div>
-    <img class="chkimg" id="cdFuta" style="display:none"><div class="chkcap">蓋アップ</div>
-    <img class="chkimg" id="cdFukei" style="display:none"><div class="chkcap">全景</div>
+    <img class="chkimg" id="cdFuta" style="display:none" onclick="zoomImg(this.src)"><div class="chkcap">蓋アップ（タップで拡大）</div>
+    <img class="chkimg" id="cdFukei" style="display:none" onclick="zoomImg(this.src)"><div class="chkcap">全景（タップで拡大）</div>
     <div id="cdNoPhoto" style="color:#888;font-size:14px;display:none">写真はありません</div>
     <div id="cdForm"></div>
     <label class="t">メモ</label>
@@ -279,6 +283,8 @@
     <button type="button" id="cdNg" style="background:#d81b60" onclick="chkMark('不明あり')">不明ありにする</button>
   </div>
 </div>
+
+<div id="zoom" onclick="closeZoom()"><img id="zoomImg"><button type="button" class="zclose">×</button></div>
 
 <div id="panel">
   <div class="head">
@@ -1243,6 +1249,8 @@ function chkChanges(p, v) {
   return out;
 }
 let chkPending = null;
+function zoomImg(src) { if (!src) return; $('zoomImg').src = src; $('zoom').classList.add('open'); }
+function closeZoom() { $('zoom').classList.remove('open'); $('zoomImg').src = ''; }
 function chkBack() { $('chkConfirm').style.display = 'none'; $('ccBtns').style.display = 'none'; chkList = chkTargets(); renderChkList(); }
 function chkSkip() { if (chkIdx + 1 < chkList.length) chkOpen(chkIdx + 1); else chkBack(); }
 function chkMark(label) {
@@ -1260,8 +1268,8 @@ function chkMark(label) {
     .concat([['メモ', $('cdMemo').value.trim()], ['修正', chg.length ? chg.map(x => x.name).join('、') : 'なし']]);
   $('ccBody').innerHTML =
     (function () { const f = $('cdFuta'), k = $('cdFukei'); let h = '';
-      if (f && f.style.display !== 'none' && f.src) h += '<img class="chkimg" src="' + f.src + '"><div class="chkcap">蓋アップ</div>';
-      if (k && k.style.display !== 'none' && k.src) h += '<img class="chkimg" src="' + k.src + '"><div class="chkcap">全景</div>';
+      if (f && f.style.display !== 'none' && f.src) h += '<img class="chkimg" src="' + f.src + '" onclick="zoomImg(this.src)"><div class="chkcap">蓋アップ（タップで拡大）</div>';
+      if (k && k.style.display !== 'none' && k.src) h += '<img class="chkimg" src="' + k.src + '" onclick="zoomImg(this.src)"><div class="chkcap">全景（タップで拡大）</div>';
       return h; })() +
     '<table class="ledger" style="width:100%">' + rows.map(r =>
       '<tr' + (r[2] ? ' class="chg"' : '') + '><th>' + esc(r[0]) + '</th><td>' + (r[1] ? esc(r[1]) : '—') + '</td></tr>').join('') + '</table>';
