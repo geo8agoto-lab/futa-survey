@@ -93,6 +93,8 @@
   .chkcap { font-size: 13px; color: #666; margin: 2px 0 8px; }
   .chkbtns { display: flex; gap: 8px; padding: 10px 14px; border-top: 1px solid #ddd; }
   .chkbtns button { flex: 1; font-size: 17px; padding: 14px 6px; border: 0; border-radius: 8px; color: #fff; }
+  #ccBtns { position: absolute; left: 0; right: 0; bottom: 0; background: #fff; z-index: 5; }
+  #ccBody { padding-bottom: 84px; }
   .hist { font-size: 13px; color: #444; line-height: 1.7; }
   @media (orientation: landscape) and (min-width: 700px) {
     #chk { top: 0; right: auto; height: auto; width: 38vw; min-width: 400px; border-radius: 0; box-shadow: 4px 0 16px rgba(0,0,0,.25); }
@@ -387,7 +389,7 @@
 <script src="config.js"></script>
 <script src="device.js?v=20261203f"></script>
 <script>
-const VERSION = '端末版 v19.4';
+const VERSION = '端末版 v19.5';
 const PHOTO_MAX = 1280;   // 写真の長辺(px)。小さいほど送信が速い
 const PHOTO_Q = 0.8;     // JPEG画質
 const COLORS = [
@@ -1159,9 +1161,9 @@ function openChk() {
   renderChkList();
   $('chk').classList.add('open');
 }
-function closeChk() { $('chk').classList.remove('open'); chkPt = null; }
+function closeChk() { $('chk').classList.remove('open'); chkPt = null; chkShowRing(null); }
 function renderChkList() {
-  chkPt = null;
+  chkPt = null; chkShowRing(null);
   $('chkDetail').style.display = 'none'; $('chkBtns').style.display = 'none';
   $('chkConfirm').style.display = 'none'; $('ccBtns').style.display = 'none';
   $('chkItems').style.display = 'block';
@@ -1197,6 +1199,7 @@ function chkOpen(i) {
   $('cdSub').textContent = 'リンクキー ' + p[0] + '　現在：' + (p[4] || '未調査') + (sv._date ? '　調査日 ' + sv._date : '') + (sv._worker ? '　調査者 ' + sv._worker : '');
   buildChkForm(p);
   $('cdMemo').value = (p[11] && p[11].memo) || '';
+  chkShowRing(p);
   const h = chkHist(p);
   $('cdHist').innerHTML = h.length ? h.map(esc).join('<br>') : '（まだありません）';
   ['cdFuta', 'cdFukei'].forEach(id => { $(id).style.display = 'none'; $(id).src = ''; });
@@ -1249,6 +1252,20 @@ function chkChanges(p, v) {
   return out;
 }
 let chkPending = null;
+let chkRing = null;
+function chkShowRing(p) {
+  if (chkRing) { map.removeLayer(chkRing); chkRing = null; }
+  if (!p) return;
+  const ll = [curLat(p), curLon(p)];
+  chkRing = L.circleMarker(ll, { renderer, interactive: false, radius: 16, color: '#1a73e8', weight: 5, fill: false }).addTo(map);
+  const r = $('chk').getBoundingClientRect();
+  const W = window.innerWidth, H = window.innerHeight;
+  const target = (r.top <= 1 && r.left <= 1 && r.width < W)
+    ? L.point(r.right + (W - r.right) / 2, H / 2)
+    : L.point(W / 2, Math.max(60, r.top / 2));
+  const pt = map.latLngToContainerPoint(ll);
+  map.panBy(pt.subtract(target), { animate: false });
+}
 function zoomImg(src) { if (!src) return; $('zoomImg').src = src; $('zoom').classList.add('open'); }
 function closeZoom() { $('zoom').classList.remove('open'); $('zoomImg').src = ''; }
 function chkBack() { $('chkConfirm').style.display = 'none'; $('ccBtns').style.display = 'none'; chkList = chkTargets(); renderChkList(); }
