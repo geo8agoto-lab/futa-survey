@@ -423,7 +423,7 @@
 <script src="device.js?v=20261205a"></script>
 <script src="extra.js?v=20261205a"></script>
 <script>
-const VERSION = '端末版 v20.14';
+const VERSION = '端末版 v20.15';
 const PHOTO_MAX = 1280;   // 写真の長辺(px)。小さいほど送信が速い
 const PHOTO_Q = 0.8;     // JPEG画質
 const COLORS = [
@@ -1492,6 +1492,33 @@ function roadCand(lon, lat) {
   if (bd < 144) return { code: '01', label: '市道', name: bn };
   return null;
 }
+function roadNearest(lon, lat) {
+  if (!ROADS || !ROADS._ready) return null;
+  const M = 111320, kx = M * Math.cos(lat * Math.PI / 180), px = lon * kx, py = lat * M;
+  let bd = Infinity, bn = '';
+  (ROADS.shi || []).forEach(o => {
+    const bx0 = o.bb[0] * kx, bx1 = o.bb[2] * kx, by0 = o.bb[1] * M, by1 = o.bb[3] * M;
+    const dxb = px < bx0 ? bx0 - px : (px > bx1 ? px - bx1 : 0);
+    const dyb = py < by0 ? by0 - py : (py > by1 ? py - by1 : 0);
+    if (dxb * dxb + dyb * dyb >= bd) return;
+    const line = o.line;
+    for (let i = 0; i < line.length - 2; i += 2) {
+      const ax = line[i] * kx, ay = line[i + 1] * M, bx = line[i + 2] * kx, by = line[i + 3] * M;
+      const dx = bx - ax, dy = by - ay, L2 = dx * dx + dy * dy;
+      let t = L2 ? ((px - ax) * dx + (py - ay) * dy) / L2 : 0; t = Math.max(0, Math.min(1, t));
+      const cx = ax + t * dx, cy = ay + t * dy, d = (px - cx) * (px - cx) + (py - cy) * (py - cy);
+      if (d < bd) { bd = d; bn = o.nm; }
+    }
+  });
+  return isFinite(bd) ? { dist: Math.sqrt(bd), name: bn } : null;
+}
+function showRoadNearest(el, lon, lat) {
+  const nr = roadNearest(lon, lat);
+  if (!nr) { el.style.display = 'none'; return; }
+  el.innerHTML = '道路の候補はありません。一番近い市道は「' + esc(nr.name) + '」で、中心線まで約 ' + Math.round(nr.dist) + ' m 離れています。道路種別は現地の状況で判断してください。';
+  el.style.background = '#f5f5f5'; el.style.borderColor = '#bbb';
+  el.style.display = 'block';
+}
 function roadHintText(cand, already) {
   return (already ? '参考：' : '') + 'この位置は<b>' + esc(cand.label) + '</b>のようです' +
     (cand.name ? '（路線：' + esc(cand.name) + '）' : '') +
@@ -1501,7 +1528,8 @@ function roadHintField() {
   const el = $('svHintDoro'), sel = $('S_doro_syu');
   if (!el || !sel || !cur) return;
   const cand = roadCand(curLon(cur), curLat(cur));
-  if (!cand) { el.style.display = 'none'; return; }
+  if (!cand) { showRoadNearest(el, curLon(cur), curLat(cur)); return; }
+  el.style.background = '#e8f5e9'; el.style.borderColor = '#43a047';
   const already = !!sel.value;
   if (!already) { sel.value = cand.code; svChange(); }
   el.innerHTML = roadHintText(cand, already);
@@ -1511,7 +1539,8 @@ function roadHintChk(p) {
   const el = $('cdHintDoro'), sel = $('C_doro_syu');
   if (!el || !sel || !p) return;
   const cand = roadCand(curLon(p), curLat(p));
-  if (!cand) { el.style.display = 'none'; return; }
+  if (!cand) { showRoadNearest(el, curLon(p), curLat(p)); return; }
+  el.style.background = '#e8f5e9'; el.style.borderColor = '#43a047';
   const already = !!sel.value;
   if (!already) sel.value = cand.code;
   el.innerHTML = roadHintText(cand, already);
