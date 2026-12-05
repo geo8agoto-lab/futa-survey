@@ -211,6 +211,7 @@
   <button onclick="search()">検索</button>
   <button onclick="openList()">リスト</button>
   <button onclick="openChk()" style="background:#0f766e">✓チェック</button>
+  <button onclick="openChkF()" style="background:#00838f">最終チェック</button>
   <button onclick="openDl()" style="background:#5e35b1">納品</button>
   <button id="bNew" onclick="startNew()" style="background:#1565c0">＋新規</button>
   <button onclick="locate()">現在地</button>
@@ -256,7 +257,7 @@
 <div id="chk">
   <div class="lhead">
     <div style="display:flex;justify-content:space-between;align-items:center">
-      <b style="font-size:18px">社内チェック</b><button class="lclose" onclick="closeChk()">×</button>
+      <b id="chkTitle" style="font-size:18px">社内チェック</b><button class="lclose" onclick="closeChk()">×</button>
     </div>
     <div id="chkCount" style="font-size:13px;color:#666;margin-top:4px"></div>
   </div>
@@ -407,7 +408,7 @@
 <script src="config.js"></script>
 <script src="device.js?v=20261205a"></script>
 <script>
-const VERSION = '端末版 v20.1';
+const VERSION = '端末版 v20.2';
 const PHOTO_MAX = 1280;   // 写真の長辺(px)。小さいほど送信が速い
 const PHOTO_Q = 0.8;     // JPEG画質
 const COLORS = [
@@ -510,6 +511,7 @@ function popupHtml(p) {
 }
 
 function draw() {
+  if (!window._roadsTried) { window._roadsTried = 1; loadRoads(); }
   layer.clearLayers(); markers = {};
   const counts = {};
   DATA.pts.forEach(p => {
@@ -574,6 +576,16 @@ function load() {
       // 耐荷重の選択肢に「なし」（コード 00）を先頭に追加する
       const tf = SV.find(f => f.key === 't_syu');
       if (tf && !tf.opts.some(o => o[0] === '00')) tf.opts.unshift(['00', '00：なし']);
+      // 口径枝番に「386」を追加する（φ300とφ386を区別して記録する・発注者指示）
+      const ef = SV.find(f => f.key === 'koukei_eda');
+      if (ef && !ef.opts.some(o => o[0] === '386')) {
+        const eix = ef.opts.findIndex(o => o[0] === '300');
+        if (eix >= 0) ef.opts.splice(eix + 1, 0, ['386', '386']); else ef.opts.push(['386', '386']);
+        ef.hint = '口径「02：300」のときは必ず選ぶ。受枠を除いた蓋の実直径が300なら「300」、386なら「386」';
+      }
+      // 口径の案内（φ300は実直径を計測して記録する）
+      const kf2 = SV.find(f => f.key === 'koukei');
+      if (kf2 && !kf2.hint) kf2.hint = '台帳が小型以外で蓋がφ300の場合は、受枠を除いた蓋の実直径を計測して記録してください（口径は300のまま、実直径は口径枝番で記録）';
       draw();
       msg('最新の状況を表示しました', 1500);
       if (first) {
@@ -649,7 +661,9 @@ function buildSvForm() {
       (isNewPt() || f.showIf ? '' : '<button type="button" class="nochg" id="N_' + f.key + '" onclick="noChange(\'' + f.key + '\')">変更なし</button>') + '</div>' +
       (f.key === 't_syu' && !isNewPt() ? '<div id="G_t_syu" style="display:none;margin-top:6px"><div style="font-size:13px;color:#555;margin-bottom:6px">台帳のままでいいですか？</div><div style="display:flex;gap:6px"><button type="button" class="nochg" style="flex:1" onclick="tsyuNoChange()">変更なし</button><button type="button" class="nochg" style="flex:1" onclick="tsyuOther()">他を選ぶ</button></div></div>' : '') +
       (f.other ? '<input type="text" class="other" id="O_' + f.key + '" placeholder="その他の内容を記入" oninput="svChange()">' : '') +
-      (f.hint ? '<div class="hint">' + esc(f.hint) + '</div>' : '') + '</div>';
+      (f.hint ? '<div class="hint">' + esc(f.hint) + '</div>' : '') +
+      (f.key === 'doro_syu' ? '<div id="svHintDoro" style="display:none;background:#e8f5e9;border:1.5px solid #43a047;border-radius:8px;padding:8px 10px;margin-top:8px;font-size:13px"></div>' : '') +
+      (f.key === 'type' ? '<div id="svHintType" style="display:none;background:#fff8e1;border:1.5px solid #f9a825;border-radius:8px;padding:8px 10px;margin-top:8px;font-size:13px"></div>' : '') + '</div>';
   }).join('');
 }
 // 台帳のコード（プルダウンにあるものだけ）
@@ -933,6 +947,8 @@ function openPanel(ms, dr, opt) {
   draftOrig = (dr && dr.origStatus) || '';
   if (draftOrig) $('pSub').textContent += '　（一時保存前：' + draftOrig + '）';
   prefillLedger();                        // 未入力の項目は台帳の値から
+  roadHintField();
+  typeHintField();
   tsyuGateInit();                         // 耐荷重は「変更なし／他を選ぶ」から始める
   const ids = cur[12] || {};
   if ((server || opt.attrOnly) && (ids.fukei || ids.futa)) {
@@ -1166,7 +1182,12 @@ function histLine(text) {
 }
 const CHK_DONE = ['完全完了（社内チェック済）', '不明あり（社内チェック済）'];
 let chkList = [], chkIdx = -1, chkPt = null;
+let chkMode = 'norm';
 function chkTargets() {
+  if (chkMode === 'final') {
+    return (DATA.pts || []).filter(p => p[11] && p[11].hold)
+      .sort((a, b) => String(a[1] || '').localeCompare(String(b[1] || '')));
+  }
   const reg = [], dr = [];
   (DATA.pts || []).forEach(p => {
     const s = p[4] || '';
@@ -1178,8 +1199,11 @@ function chkTargets() {
   dr.sort((a, b) => String(a[1] || '').localeCompare(String(b[1] || '')));
   return reg.concat(dr);
 }
-function openChk() {
+function openChk() { chkMode = 'norm'; openChkCommon(); }
+function openChkF() { chkMode = 'final'; openChkCommon(); }
+function openChkCommon() {
   if (!DATA || !DATA.pts) return;
+  $('chkTitle').textContent = chkMode === 'final' ? '最終チェック（管理者）' : '社内チェック';
   chkList = chkTargets(); chkIdx = -1; chkPt = null;
   renderChkList();
   $('chk').classList.add('open');
@@ -1191,13 +1215,16 @@ function renderChkList() {
   $('chkConfirm').style.display = 'none'; $('ccBtns').style.display = 'none';
   $('chkItems').style.display = 'block';
   const nReg = chkList.filter(p => p[4] !== '一時保存').length;
-  $('chkCount').textContent = chkList.length ? '残り ' + chkList.length + ' 件（登録 ' + nReg + ' 件・一時保存 ' + (chkList.length - nReg) + ' 件）　古い調査日から順に並んでいます' : 'チェック待ちはありません';
+  $('chkCount').textContent = chkMode === 'final'
+    ? (chkList.length ? '最終一時保存 ' + chkList.length + ' 件（管理者の最終チェック）' : '最終一時保存はありません')
+    : (chkList.length ? '残り ' + chkList.length + ' 件（登録 ' + nReg + ' 件・一時保存 ' + (chkList.length - nReg) + ' 件）　古い調査日から順に並んでいます' : 'チェック待ちはありません');
   $('chkItems').innerHTML = chkList.map((p, i) => {
     const sv = p[13] || {}, hasPh = p[12] && (p[12].fukei || p[12].futa);
     return '<div class="li" onclick="chkOpen(' + i + ')">' +
       '<span class="dot" style="background:' + colOfPoint(p) + ';flex:0 0 auto"></span>' +
       '<div style="flex:1;min-width:0"><b>' + esc(p[1] || '（人孔番号なし）') + '</b>　' + esc(p[4] || '') + (p[11] && p[11].hold ? '（最終一時保存）' : '') +
-      '<div style="font-size:12px;color:#888">' + esc(sv._date || '') + (sv._worker ? '　' + esc(sv._worker) : '') + '　リンクキー ' + esc(p[0]) + '</div></div>' +
+      '<div style="font-size:12px;color:#888">' + esc(sv._date || '') + (sv._worker ? '　' + esc(sv._worker) : '') + '　リンクキー ' + esc(p[0]) + '</div>' +
+      (p[11] && p[11].hold ? '<div style="font-size:12px;color:#00838f">備考：' + esc(p[11].memo || '（なし）') + '／未入力：' + esc(((p[11].missing || []).join('、')) || 'なし') + '</div>' : '') + '</div>' +
       (hasPh ? '<span>📷</span>' : '') + '<span style="color:#999">›</span></div>';
   }).join('');
 }
@@ -1248,13 +1275,17 @@ function buildChkForm(p) {
     const orig = codeName(f.key, String(((p[6] || {})[f.key]) == null ? '' : p[6][f.key]));
     const opts = '<option value="">（未選択）</option>' + f.opts.map(o => '<option value="' + esc(o[0]) + '">' + esc(o[1]) + '</option>').join('');
     return '<div class="fld"><div class="lbl"><span>' + esc(f.name) + '</span><span class="orig">台帳：' + esc(orig) + '</span></div>' +
-      '<select id="C_' + f.key + '">' + opts + '</select>' +
-      (f.other ? '<input type="text" class="other" id="CO_' + f.key + '" placeholder="その他の内容を記入" style="display:block;width:100%;margin-top:6px;box-sizing:border-box">' : '') + '</div>';
+      '<select id="C_' + f.key + '"' + (f.key === 'type' ? ' onchange="typeHintChk(chkPt)"' : '') + '>' + opts + '</select>' +
+      (f.other ? '<input type="text" class="other" id="CO_' + f.key + '" placeholder="その他の内容を記入" style="display:block;width:100%;margin-top:6px;box-sizing:border-box">' : '') +
+      (f.key === 'doro_syu' ? '<div id="cdHintDoro" style="display:none;background:#e8f5e9;border:1.5px solid #43a047;border-radius:8px;padding:8px 10px;margin-top:8px;font-size:13px"></div>' : '') +
+      (f.key === 'type' ? '<div id="cdHintType" style="display:none;background:#fff8e1;border:1.5px solid #f9a825;border-radius:8px;padding:8px 10px;margin-top:8px;font-size:13px"></div>' : '') + '</div>';
   }).join('');
   SV.forEach(f => {
     const el = $('C_' + f.key); if (el) el.value = v[f.key] || '';
     const ot = $('CO_' + f.key); if (ot && v._other && v._other[f.key]) ot.value = v._other[f.key];
   });
+  roadHintChk(p);
+  typeHintChk(p);
 }
 function chkReadForm() {
   const v = { _other: {} };
@@ -1297,6 +1328,169 @@ function closeZoom() { $('zoom').classList.remove('open'); $('zoomImg').src = ''
 function chkBack() { $('chkConfirm').style.display = 'none'; $('ccBtns').style.display = 'none'; chkList = chkTargets(); renderChkList(); }
 function chkSkip() { if (chkIdx + 1 < chkList.length) chkOpen(chkIdx + 1); else chkBack(); }
 
+
+// ---------- 道路種別の候補（市提供の図形データ・端末に保存して使う） ----------
+let ROADS = null;
+function decFlat(a) {
+  const out = []; let x = 0, y = 0;
+  for (let i = 0; i < a.length; i += 2) { x += a[i]; y += a[i + 1]; out.push(x / 100000, y / 100000); }
+  return out;
+}
+function roadsPrep() {
+  if (!ROADS || ROADS._ready) return;
+  ROADS._ready = 1;
+  ['koku', 'ken', 'hou'].forEach(k => { ROADS[k] = (ROADS[k] || []).map(f => f.map(decFlat)); });
+  ROADS.shi = (ROADS.shi || []).map(([nm, line]) => {
+    const L = decFlat(line);
+    let a = 1e9, b = 1e9, c = -1e9, d = -1e9;
+    for (let i = 0; i < L.length; i += 2) { if (L[i] < a) a = L[i]; if (L[i] > c) c = L[i]; if (L[i + 1] < b) b = L[i + 1]; if (L[i + 1] > d) d = L[i + 1]; }
+    return { nm: nm, line: L, bb: [a, b, c, d] };
+  });
+}
+function loadRoads() {
+  const parts = [['futaRoadsA', 'roads_a.json'], ['futaRoadsB', 'roads_b.json'], ['futaRoadsC', 'roads_c.json']];
+  const got = {};
+  const apply = () => {
+    if (!got.a) return;
+    ROADS = { v: 2, koku: got.a.koku || [], ken: got.a.ken || [], hou: got.a.hou || [], shi: (got.b ? got.b.shi : []).concat(got.c ? got.c.shi : []) };
+    roadsPrep();
+  };
+  parts.forEach(([key, url], ix) => {
+    const slot = 'abc'[ix];
+    try { const c = localStorage.getItem(key); if (c) got[slot] = JSON.parse(c); } catch (e) {}
+    fetch(url).then(r => { if (!r.ok) throw 0; return r.text(); }).then(t => {
+      try { localStorage.setItem(key, t); } catch (e) {}
+      got[slot] = JSON.parse(t); apply();
+      roadHintField(); if (chkPt) roadHintChk(chkPt);
+    }).catch(() => {});
+  });
+  apply();
+}
+function roadCand(lon, lat) {
+  if (!ROADS) return null;
+  const inP = feats => feats.some(rings => {
+    let ins = false;
+    rings.forEach(ring => {
+      const n = ring.length / 2; let j = n - 1;
+      for (let i = 0; i < n; i++) {
+        const xi = ring[2 * i], yi = ring[2 * i + 1], xj = ring[2 * j], yj = ring[2 * j + 1];
+        if ((yi > lat) !== (yj > lat) && lon < (xj - xi) * (lat - yi) / (yj - yi) + xi) ins = !ins;
+        j = i;
+      }
+    });
+    return ins;
+  });
+  if (inP(ROADS.koku || [])) return { code: '02', label: '国道' };
+  if (inP(ROADS.ken || [])) return { code: '03', label: '県道' };
+  if (inP(ROADS.hou || [])) return { code: '04', label: '赤道（法定外道路）' };
+  const M = 111320, kx = M * Math.cos(lat * Math.PI / 180), px = lon * kx, py = lat * M, MG = 0.0002;
+  let bd = 144, bn = '';
+  (ROADS.shi || []).forEach(o => {
+    if (lon < o.bb[0] - MG || lon > o.bb[2] + MG || lat < o.bb[1] - MG || lat > o.bb[3] + MG) return;
+    const line = o.line;
+    for (let i = 0; i < line.length - 2; i += 2) {
+      const ax = line[i] * kx, ay = line[i + 1] * M, bx = line[i + 2] * kx, by = line[i + 3] * M;
+      const dx = bx - ax, dy = by - ay, L2 = dx * dx + dy * dy;
+      let t = L2 ? ((px - ax) * dx + (py - ay) * dy) / L2 : 0; t = Math.max(0, Math.min(1, t));
+      const cx = ax + t * dx, cy = ay + t * dy, d = (px - cx) * (px - cx) + (py - cy) * (py - cy);
+      if (d < bd) { bd = d; bn = o.nm; }
+    }
+  });
+  if (bd < 144) return { code: '01', label: '市道', name: bn };
+  return null;
+}
+function roadHintText(cand, already) {
+  return (already ? '参考：' : '') + 'この位置は<b>' + esc(cand.label) + '</b>のようです' +
+    (cand.name ? '（路線：' + esc(cand.name) + '）' : '') +
+    (already ? '。' : '。現地で位置を確認して、合っていればそのままにしてください。違えば変えてください。');
+}
+function roadHintField() {
+  const el = $('svHintDoro'), sel = $('S_doro_syu');
+  if (!el || !sel || !cur) return;
+  const cand = roadCand(curLon(cur), curLat(cur));
+  if (!cand) { el.style.display = 'none'; return; }
+  const already = !!sel.value;
+  if (!already) { sel.value = cand.code; svChange(); }
+  el.innerHTML = roadHintText(cand, already);
+  el.style.display = 'block';
+}
+function roadHintChk(p) {
+  const el = $('cdHintDoro'), sel = $('C_doro_syu');
+  if (!el || !sel || !p) return;
+  const cand = roadCand(curLon(p), curLat(p));
+  if (!cand) { el.style.display = 'none'; return; }
+  const already = !!sel.value;
+  if (!already) sel.value = cand.code;
+  el.innerHTML = roadHintText(cand, already);
+  el.style.display = 'block';
+}
+
+// ---------- タイプの候補（過去の選択の蓄積から） ----------
+let typeCandCur = null;
+function typeCand(p) {
+  if (!DATA || !DATA.pts || !p) return null;
+  const pre = s => String(s || '').replace(/-M\d+$/, '');
+  const myPre = pre(p[1]), myLat = curLat(p), myLon = curLon(p);
+  const M = 111320, kx = M * Math.cos(myLat * Math.PI / 180);
+  const cnt = {}; let total = 0;
+  DATA.pts.forEach(q => {
+    if (q === p || String(q[0]) === String(p[0])) return;
+    const t = (q[13] && q[13].type) || (q[11] && q[11].sv && q[11].sv.type) || '';
+    if (!t) return;
+    const near = pre(q[1]) === myPre ||
+      (Math.abs((curLon(q) - myLon) * kx) <= 120 && Math.abs((curLat(q) - myLat) * M) <= 120 &&
+       Math.hypot((curLon(q) - myLon) * kx, (curLat(q) - myLat) * M) <= 120);
+    if (!near) return;
+    cnt[t] = (cnt[t] || 0) + 1; total++;
+  });
+  if (total < 3) return null;
+  let top = '', n = 0;
+  Object.keys(cnt).forEach(k => { if (cnt[k] > n) { n = cnt[k]; top = k; } });
+  if (n >= 3 && n / total >= 0.8) return { code: top, n: n, total: total };
+  return null;
+}
+function typeHintHtml(cand, selVal) {
+  const nm = codeName('type', cand.code);
+  const base = '今までの例では、この付近は<b>' + esc(nm) + '</b>が多いです（調査済み ' + cand.total + ' 件中 ' + cand.n + ' 件）。';
+  if (!selVal) return base + 'これで登録しますか？違えば選び直してください。' +
+    '<div style="margin-top:6px"><button type="button" class="nochg" onclick="typeAccept(\'F\')">' + esc(nm) + ' にする</button></div>';
+  if (selVal === cand.code) return '';
+  return base + '今は <b>' + esc(codeName('type', selVal)) + '</b> が選ばれています。過去に違うパターンを選んだ可能性も含めて確認してください。' +
+    '<div style="margin-top:6px"><button type="button" class="nochg" onclick="typeAccept(\'F\')">' + esc(nm) + ' に戻す</button></div>';
+}
+function typeHintField() {
+  const el = $('svHintType'), sel = $('S_type');
+  if (!el || !sel || !cur) return;
+  const cand = typeCand(cur);
+  typeCandCur = cand;
+  if (!cand) { el.style.display = 'none'; return; }
+  const html = typeHintHtml(cand, sel.value);
+  if (!html) { el.style.display = 'none'; return; }
+  el.innerHTML = html;
+  el.style.display = 'block';
+}
+function typeHintChk(p) {
+  const el = $('cdHintType'), sel = $('C_type');
+  if (!el || !sel || !p) return;
+  const cand = typeCand(p);
+  typeCandCur = cand;
+  if (!cand) { el.style.display = 'none'; return; }
+  const html = typeHintHtml(cand, sel.value).replace(/typeAccept\('F'\)/g, "typeAccept('C')");
+  if (!html) { el.style.display = 'none'; return; }
+  el.innerHTML = html;
+  el.style.display = 'block';
+}
+function typeAccept(which) {
+  if (!typeCandCur) return;
+  if (which === 'F') {
+    const sel = $('S_type'); if (!sel) return;
+    sel.value = typeCandCur.code; svChange(); typeHintField();
+  } else {
+    const sel = $('C_type'); if (!sel) return;
+    sel.value = typeCandCur.code; typeHintChk(chkPt);
+  }
+}
+
 // ---------- 納品データの書き出し（検査終了分をレイヤー分け） ----------
 const DL_LAYERS = [
   ['既存完了', p => p[4].indexOf('完全完了') === 0 && p[5] !== '新規'],
@@ -1311,10 +1505,14 @@ function openDl() {
   $('dl').classList.add('open');
 }
 function closeDl() { $('dl').classList.remove('open'); }
+function svLabel(key, code) {
+  if (key === 'koukei') { const t = (DATA.codes || {}).koukei || {}; return t[code] || code; }
+  return codeName(key, code);
+}
 function dlRows(p) {
   const sv = p[13] || {};
   const rows = [['mslink', String(p[0])], ['人孔番号', p[1] || ''], ['緯度', curLat(p)], ['経度', curLon(p)], ['状態', p[4] || '']];
-  SV.forEach(f => rows.push([f.name, sv[f.key] ? codeName(f.key, sv[f.key]) : '']));
+  SV.forEach(f => rows.push([f.name, sv[f.key] ? svLabel(f.key, sv[f.key]) : '']));
   rows.push(['その他の内容', SV.filter(f => sv._other && sv._other[f.key]).map(f => f.name + '：' + sv._other[f.key]).join('／')]);
   rows.push(['調査者', sv._worker || '']);
   return rows;
@@ -1416,7 +1614,7 @@ function dbfBytes(pts, enc) {
     { name: 'LON', type: 'N', width: 14, dec: 7, get: p => Number(curLon(p)).toFixed(7) },
   ];
   SV.forEach(f => fields.push({ name: (f.key.toUpperCase().replace(/[^A-Z0-9_]/g, '').slice(0, 10) || 'F'), type: 'C',
-    get: p => { const sv = p[13] || {}; return sv[f.key] ? codeName(f.key, sv[f.key]) : ''; } }));
+    get: p => { const sv = p[13] || {}; return sv[f.key] ? svLabel(f.key, sv[f.key]) : ''; } }));
   fields.push({ name: 'OTHER', type: 'C', get: p => { const sv = p[13] || {}; return SV.filter(f => sv._other && sv._other[f.key]).map(f => f.name + '：' + sv._other[f.key]).join('／').slice(0, 80); } });
   fields.push({ name: 'CHOSAIN', type: 'C', get: p => (p[13] || {})._worker || '' });
   const rowsB = pts.map(p => fields.map(f => enc(f.get(p))));
