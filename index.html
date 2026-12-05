@@ -264,6 +264,10 @@
       <b id="chkTitle" style="font-size:18px">社内チェック</b><button class="lclose" onclick="closeChk()">×</button>
     </div>
     <div id="chkCount" style="font-size:13px;color:#666;margin-top:4px"></div>
+    <div style="display:flex;gap:6px;margin-top:6px">
+      <input id="chkKey" type="number" inputmode="numeric" placeholder="リンクキーで検査" style="flex:1;padding:8px;border:1.5px solid #ccc;border-radius:8px;font-size:15px;min-width:0" onkeydown="if(event.key==='Enter')chkSearch()">
+      <button type="button" class="nochg" style="font-weight:700" onclick="chkSearch()">検査する</button>
+    </div>
   </div>
   <div id="chkItems"></div>
   <div id="chkDetail">
@@ -414,7 +418,7 @@
 <script src="config.js"></script>
 <script src="device.js?v=20261205a"></script>
 <script>
-const VERSION = '端末版 v20.10';
+const VERSION = '端末版 v20.11';
 const PHOTO_MAX = 1280;   // 写真の長辺(px)。小さいほど送信が速い
 const PHOTO_Q = 0.8;     // JPEG画質
 const COLORS = [
@@ -1252,6 +1256,15 @@ function renderChkList() {
       (chkMode === 'pat' && patMap[String(p[0])] ? '<div style="font-size:12px;color:#b71c1c">いま：' + esc(codeName('type', patMap[String(p[0])].now)) + '／実績では：' + esc(codeName('type', patMap[String(p[0])].cand.code)) + '（' + patMap[String(p[0])].cand.total + '件中' + patMap[String(p[0])].cand.n + '件）</div>' : '') + '</div>' +
       (hasPh ? '<span>📷</span>' : '') + '<span style="color:#999">›</span></div>';
   }).join('');
+}
+function chkSearch() {
+  const v = ($('chkKey').value || '').trim();
+  if (!v) return;
+  const p = (DATA.pts || []).find(q => String(q[0]) === v);
+  if (!p) { msg('リンクキー ' + v + ' は見つかりませんでした', 2500); return; }
+  let i = chkList.indexOf(p);
+  if (i < 0) { chkList = chkList.concat([p]); i = chkList.length - 1; }
+  chkOpen(i);
 }
 function chkVals(p) {
   const v = { _other: Object.assign({}, ((p[13] || {})._other) || {}) };
