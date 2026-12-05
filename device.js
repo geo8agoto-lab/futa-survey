@@ -221,6 +221,28 @@
       return { ok: true };
     },
 
+    // 新規登録した蓋だけを削除する（既存の蓋は削除できない）
+    async deletePoint(ms, token) {
+      await S.ready;
+      ms = String(ms);
+      const p = ptOf(ms);
+      if (!p) throw new Error('リンクキー ' + ms + ' が端末のデータにありません');
+      if (p[5] !== '新規') throw new Error('新規登録以外の蓋は削除できません');
+      // この蓋に関する送信待ち（新規登録そのものの送信待ちも含む）を取り除く
+      S.queue = S.queue.filter(o => {
+        if (o.fn === 'resetSurvey' || o.fn === 'deletePoint') return String(o.ms) !== ms;
+        if (o.fn === 'saveSurvey') return String((o.d && o.d.mslink) || '') !== ms && String(o.tmp || '') !== ms;
+        return true;
+      });
+      S.data.pts = S.data.pts.filter(q => String(q[0]) !== ms);
+      if (!/^仮/.test(ms)) {
+        // 送信済みの新規登録はサーバー側の行も消してもらう（失敗したとき戻せるよう、点の控えを持たせる）
+        S.queue.push({ id: ++S.seq, fn: 'deletePoint', at: nowIso(), ms: ms, p: p });
+      }
+      await saveAll();
+      return { ok: true };
+    },
+
     // 写真：端末で撮ったもの（L:…）は端末から、ドライブのものは電波があれば取り寄せる
     async getPhotos(ids, token) {
       await S.ready;
@@ -299,6 +321,21 @@
           } else if (op.fn === 'resetSurvey') {
             const ms = S.tmap[op.ms] || op.ms;
             if (!/^仮/.test(ms)) await api('resetSurvey', [ms, TOKEN]);
+          } else if (op.fn === 'deletePoint') {
+            const ms = S.tmap[op.ms] || op.ms;
+            if (!/^仮/.test(ms)) {
+              try { await api('deletePoint', [ms, TOKEN]); }
+              catch (e) {
+                const m = String(e.message || e);
+                if (m.indexOf('不明な呼び出し') >= 0) {
+                  // サーバーがまだ削除に対応していない：点を元に戻し、この送信待ちは使い切る
+                  if (op.p && S.data && !ptOf(op.ms)) S.data.pts.push(op.p);
+                  op.dead = true;
+                  throw new Error('サーバーがまだ削除に対応していません（点は元に戻しました）');
+                }
+                throw e;
+              }
+            }
           }
           S.queue.shift(); done++;
         } catch (e) {
@@ -311,7 +348,7 @@
         await saveAll();
       }
       // スキップした分は端末に残す（キューの先頭に戻す。次回の更新でまた送る）
-      if (failed.length) S.queue = failed.concat(S.queue);
+      if (failed.length) S.queue = failed.filter(o => !o.dead).concat(S.queue);
       await saveAll();
       if (failed.length) {
         // スキップ分があるときは取り込み直しをしない（端末の表示が消えないように）
@@ -357,7 +394,7 @@
       setTimeout(() => msg((done ? 'ドライブに更新しました（' + done + '件）' : '最新の状況を取り込みました') + (kept ? '。端末に残っていた' + kept + '件は保持しました（未送信にあります。もう一度「ドライブに更新」を押すと送ります）' : ''), kept ? 7000 : 3000), 400);
     } catch (e) {
       // ログイン切れなどで全体が止まったとき：スキップ分をキューに戻してから終わる
-      if (failed.length) { S.queue = failed.concat(S.queue); await saveAll(); }
+      if (failed.length) { S.queue = failed.filter(o => !o.dead).concat(S.queue); await saveAll(); }
       S.syncing = false; badge();
       const m = String(e.message || e);
       if (m.indexOf('LOGIN_REQUIRED') >= 0) {
