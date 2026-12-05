@@ -80,6 +80,9 @@
   #chk { position: fixed; left: 0; right: 0; bottom: 0; height: 82vh; z-index: 1900; background: #fff; display: none;
          flex-direction: column; border-radius: 14px 14px 0 0; box-shadow: 0 -4px 16px rgba(0,0,0,.25); }
   #chk.open { display: flex; }
+  #dl { position: fixed; left: 0; right: 0; bottom: 0; z-index: 1900; background: #fff; display: none;
+        flex-direction: column; border-radius: 14px 14px 0 0; box-shadow: 0 -4px 16px rgba(0,0,0,.25); padding: 12px 14px 20px; }
+  #dl.open { display: flex; }
   #chkItems { flex: 1; overflow-y: auto; min-height: 0; }
   #chkDetail { flex: 1; overflow-y: auto; padding: 10px 14px; display: none; min-height: 0; }
   #chkConfirm { flex: 1; display: none; flex-direction: column; min-height: 0; }
@@ -208,6 +211,7 @@
   <button onclick="search()">検索</button>
   <button onclick="openList()">リスト</button>
   <button onclick="openChk()" style="background:#0f766e">✓チェック</button>
+  <button onclick="openDl()" style="background:#5e35b1">納品</button>
   <button id="bNew" onclick="startNew()" style="background:#1565c0">＋新規</button>
   <button onclick="locate()">現在地</button>
   <button onclick="load()">更新</button>
@@ -261,6 +265,7 @@
     <button type="button" class="lclose" style="width:auto;padding:0 12px;font-size:15px" onclick="chkBack()">← 一覧に戻る</button>
     <h3 id="cdBan" style="margin:10px 0 2px"></h3>
     <div id="cdSub" style="font-size:13px;color:#666"></div>
+    <div id="cdHold" style="display:none;background:#e0f7fa;border:1.5px solid #00acc1;border-radius:8px;padding:8px 10px;margin:8px 0;font-size:13px"></div>
     <img class="chkimg" id="cdFuta" style="display:none" onclick="zoomImg(this.src)"><div class="chkcap">蓋アップ（タップで拡大）</div>
     <img class="chkimg" id="cdFukei" style="display:none" onclick="zoomImg(this.src)"><div class="chkcap">全景（タップで拡大）</div>
     <div id="cdNoPhoto" style="color:#888;font-size:14px;display:none">写真はありません</div>
@@ -274,7 +279,7 @@
     <button type="button" id="cdDel" style="display:none;width:100%;margin-top:14px;padding:11px;border:1.5px solid #c62828;background:#fff;color:#c62828;border-radius:8px;font-size:14px;font-weight:700" onclick="chkDelete()">この新規登録を削除する（社内判断）</button>
   </div>
   <div id="chkConfirm">
-    <div style="padding:12px 14px 0;font-size:18px;font-weight:bold">この内容で登録しますか？</div>
+    <div id="ccTitle" style="padding:12px 14px 0;font-size:18px;font-weight:bold">この内容で登録しますか？</div>
     <div id="ccBody"></div>
   </div>
   <div class="chkbtns" id="ccBtns" style="display:none">
@@ -282,17 +287,29 @@
     <button type="button" style="background:#888" onclick="chkEditBack()">戻って直す</button>
   </div>
   <div class="chkbtns" id="chkBtns" style="display:none">
-    <button type="button" id="cdOk" style="background:#212121" onclick="chkMark('完全完了')">完全完了にする</button>
+    <button type="button" id="cdOk" style="background:#757575" onclick="chkMark('完全完了')">完全完了にする</button>
     <button type="button" id="cdNg" style="background:#795548" onclick="chkMark('不明あり')">不明ありにする</button>
+    <button type="button" id="cdHoldBtn" style="background:#00acc1" onclick="chkHold()">最終一時保存（質問あり）</button>
   </div>
 </div>
 
 <div id="zoom" onclick="closeZoom()"><img id="zoomImg"><button type="button" class="zclose">×</button></div>
 
+<div id="dl">
+  <div style="display:flex;align-items:center;justify-content:space-between">
+    <b style="font-size:18px">納品データの書き出し</b><button class="lclose" onclick="closeDl()">×</button>
+  </div>
+  <div style="font-size:13px;color:#666;margin-top:4px">検査が終わった「完全完了」と「不明あり」だけを、レイヤーに分けて書き出します。</div>
+  <div id="dlCounts" style="font-size:15px;line-height:2;margin:10px 0"></div>
+  <button type="button" onclick="dlGeo()" style="width:100%;padding:13px;border:none;border-radius:8px;background:#5e35b1;color:#fff;font-size:15px;font-weight:700">図形を書き出す（GeoJSON・レイヤー別ZIP）</button>
+  <button type="button" onclick="dlExcel()" style="width:100%;padding:13px;border:none;border-radius:8px;background:#2e7d32;color:#fff;font-size:15px;font-weight:700;margin-top:10px">Excelで書き出す</button>
+</div>
+
 <div id="panel">
   <div class="head">
     <h2 id="pBan"></h2>
     <div class="sub" id="pSub"></div>
+    <div id="pHold" style="display:none;background:#e0f7fa;border:1.5px solid #00acc1;border-radius:8px;padding:8px 10px;margin:8px 0;font-size:13px"></div>
     <div class="steps" id="steps">
       <div>① 蓋アップ</div><div>② 全景</div><div>③ 調査項目</div><div>④ 確認</div>
     </div>
@@ -390,20 +407,23 @@
 <script src="config.js"></script>
 <script src="device.js?v=20261205a"></script>
 <script>
-const VERSION = '端末版 v19.9';
+const VERSION = '端末版 v20.0';
 const PHOTO_MAX = 1280;   // 写真の長辺(px)。小さいほど送信が速い
 const PHOTO_Q = 0.8;     // JPEG画質
 const COLORS = [
   ['未調査', '#dc2828', s => s === ''],
   ['一時保存', '#f59e0b', s => s === '一時保存'],
+  ['最終一時保存（社内）', '#00acc1', s => false],
   ['新規登録', '#1565c0', s => false],
   ['撮影完了', '#1e963c', s => s === '撮影完了'],
-  ['完全完了', '#212121', s => s.indexOf('完全完了') === 0],
+  ['完全完了', '#bdbdbd', s => s.indexOf('完全完了') === 0],
   ['不明あり', '#795548', s => s.indexOf('不明あり') === 0],
   ['要再調査', '#8c3cc8', s => s.indexOf('要再調査') === 0],
   ['確認不可・所在不明', '#787878', s => s.indexOf('確認不可') === 0 || s === '蓋が見当たらない'],
 ];
 const colorOf = s => (COLORS.find(c => c[2](s)) || COLORS[0])[1];
+const colOfPoint = p => (p[4] === '一時保存' && p[11] && p[11].hold) ? '#00acc1'
+  : (p[5] === '新規' && p[4] !== '一時保存') ? '#1565c0' : colorOf(p[4]);
 const $ = id => document.getElementById(id);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
@@ -493,7 +513,7 @@ function draw() {
   layer.clearLayers(); markers = {};
   const counts = {};
   DATA.pts.forEach(p => {
-    const col = (p[5] === '新規' && p[4] !== '一時保存') ? '#1565c0' : colorOf(p[4]);
+    const col = colOfPoint(p);
     const m = L.circleMarker([curLat(p), curLon(p)], { renderer, radius: 6, color: '#fff', weight: 1, fillColor: col, fillOpacity: 0.95 });
     m.on('click', () => { if (moveMode || newMode) return; m.bindPopup(popupHtml(p)).openPopup(); });   // 位置指定中は吹き出しを出さない
     m.addTo(layer);
@@ -883,6 +903,8 @@ function openPanel(ms, dr, opt) {
   shots = { fukei: null, futa: null }; shotNew = { fukei: false, futa: false }; noPhoto = false; newPos = null;
   $('pBan').textContent = isNewPt() ? (cur[0] === 'NEW' ? '新規登録' : '新規登録 ' + (banOf(cur) || '')) : (banOf(cur) || '（人孔番号なし）');
   $('pSub').textContent = cur[0] === 'NEW' ? 'リンクキー（mslink）は登録時に自動で採番' : 'リンクキー ' + cur[0] + '　現在：' + (cur[4] || '未調査');
+  if (cur[11] && cur[11].hold) { $('pHold').style.display = 'block'; $('pHold').innerHTML = '<b style="color:#00838f">最終一時保存（社内）</b>　備考：' + esc(cur[11].memo || '（なし）') + '<br>未入力：' + esc(((cur[11].missing || []).join('、')) || 'なし'); }
+  else $('pHold').style.display = 'none';
   $('info3').innerHTML = '<b>リンクキー</b>' + (cur[0] === 'NEW' ? '登録時に自動採番' : esc(cur[0])) +
     '<br><b>人孔番号</b>' + esc(banOf(cur) || '—') + '<br><b>調査日</b>' + TODAY + '（自動）';
   $('pStatus').value = (cur[4] && cur[4] !== '一時保存') ? cur[4] : '撮影完了';
@@ -1173,8 +1195,8 @@ function renderChkList() {
   $('chkItems').innerHTML = chkList.map((p, i) => {
     const sv = p[13] || {}, hasPh = p[12] && (p[12].fukei || p[12].futa);
     return '<div class="li" onclick="chkOpen(' + i + ')">' +
-      '<span class="dot" style="background:' + colorOf(p[4]) + ';flex:0 0 auto"></span>' +
-      '<div style="flex:1;min-width:0"><b>' + esc(p[1] || '（人孔番号なし）') + '</b>　' + esc(p[4] || '') +
+      '<span class="dot" style="background:' + colOfPoint(p) + ';flex:0 0 auto"></span>' +
+      '<div style="flex:1;min-width:0"><b>' + esc(p[1] || '（人孔番号なし）') + '</b>　' + esc(p[4] || '') + (p[11] && p[11].hold ? '（最終一時保存）' : '') +
       '<div style="font-size:12px;color:#888">' + esc(sv._date || '') + (sv._worker ? '　' + esc(sv._worker) : '') + '　リンクキー ' + esc(p[0]) + '</div></div>' +
       (hasPh ? '<span>📷</span>' : '') + '<span style="color:#999">›</span></div>';
   }).join('');
@@ -1202,6 +1224,8 @@ function chkOpen(i) {
   $('cdMemo').value = (p[11] && p[11].memo) || '';
   chkShowRing(p);
   $('cdDel').style.display = p[5] === '新規' ? 'block' : 'none';
+  if (p[11] && p[11].hold) { $('cdHold').style.display = 'block'; $('cdHold').innerHTML = '<b style="color:#00838f">最終一時保存（社内）</b>　備考：' + esc(p[11].memo || '（なし）') + '<br>未入力：' + esc(((p[11].missing || []).join('、')) || 'なし'); }
+  else $('cdHold').style.display = 'none';
   const h = chkHist(p);
   $('cdHist').innerHTML = h.length ? h.map(esc).join('<br>') : '（まだありません）';
   ['cdFuta', 'cdFukei'].forEach(id => { $(id).style.display = 'none'; $(id).src = ''; });
@@ -1272,6 +1296,85 @@ function zoomImg(src) { if (!src) return; $('zoomImg').src = src; $('zoom').clas
 function closeZoom() { $('zoom').classList.remove('open'); $('zoomImg').src = ''; }
 function chkBack() { $('chkConfirm').style.display = 'none'; $('ccBtns').style.display = 'none'; chkList = chkTargets(); renderChkList(); }
 function chkSkip() { if (chkIdx + 1 < chkList.length) chkOpen(chkIdx + 1); else chkBack(); }
+
+// ---------- 納品データの書き出し（検査終了分をレイヤー分け） ----------
+const DL_LAYERS = [
+  ['既存完了', p => p[4].indexOf('完全完了') === 0 && p[5] !== '新規'],
+  ['新規', p => p[4].indexOf('完全完了') === 0 && p[5] === '新規'],
+  ['不明あり既存', p => p[4].indexOf('不明あり') === 0 && p[5] !== '新規'],
+  ['不明あり新規', p => p[4].indexOf('不明あり') === 0 && p[5] === '新規'],
+];
+function dlLayers() { return DL_LAYERS.map(([name, test]) => ({ name: name, pts: DATA.pts.filter(test) })); }
+function openDl() {
+  if (!DATA || !DATA.pts) return;
+  $('dlCounts').innerHTML = dlLayers().map(l => '<div>' + l.name + '　<b>' + l.pts.length + '</b> 件</div>').join('');
+  $('dl').classList.add('open');
+}
+function closeDl() { $('dl').classList.remove('open'); }
+function dlRows(p) {
+  const sv = p[13] || {};
+  const rows = [['mslink', String(p[0])], ['人孔番号', p[1] || ''], ['緯度', curLat(p)], ['経度', curLon(p)], ['状態', p[4] || '']];
+  SV.forEach(f => rows.push([f.name, sv[f.key] ? codeName(f.key, sv[f.key]) : '']));
+  rows.push(['その他の内容', SV.filter(f => sv._other && sv._other[f.key]).map(f => f.name + '：' + sv._other[f.key]).join('／')]);
+  rows.push(['調査者', sv._worker || '']);
+  return rows;
+}
+function dlBlob(blob, name) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.appendChild(a); a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
+}
+function zipStore(files) {
+  const enc = new TextEncoder();
+  const table = zipStore.t || (zipStore.t = (() => { const t = []; for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })());
+  const crc32 = b => { let c = 0xFFFFFFFF; for (let i = 0; i < b.length; i++) c = table[(c ^ b[i]) & 0xFF] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; };
+  const chunks = [], central = [];
+  let offset = 0;
+  files.forEach(f => {
+    const nameB = enc.encode(f.name), data = enc.encode(f.text), crc = crc32(data);
+    const lh = new DataView(new ArrayBuffer(30));
+    lh.setUint32(0, 0x04034b50, true); lh.setUint16(4, 20, true); lh.setUint16(6, 0x0800, true);
+    lh.setUint32(14, crc, true); lh.setUint32(18, data.length, true); lh.setUint32(22, data.length, true);
+    lh.setUint16(26, nameB.length, true);
+    chunks.push(new Uint8Array(lh.buffer), nameB, data);
+    const ch = new DataView(new ArrayBuffer(46));
+    ch.setUint32(0, 0x02014b50, true); ch.setUint16(4, 20, true); ch.setUint16(6, 20, true); ch.setUint16(8, 0x0800, true);
+    ch.setUint32(16, crc, true); ch.setUint32(20, data.length, true); ch.setUint32(24, data.length, true);
+    ch.setUint16(28, nameB.length, true); ch.setUint32(42, offset, true);
+    central.push(new Uint8Array(ch.buffer), nameB);
+    offset += 30 + nameB.length + data.length;
+  });
+  const cdSize = central.reduce((a, c) => a + c.length, 0);
+  const end = new DataView(new ArrayBuffer(22));
+  end.setUint32(0, 0x06054b50, true); end.setUint16(8, files.length, true); end.setUint16(10, files.length, true);
+  end.setUint32(12, cdSize, true); end.setUint32(16, offset, true);
+  return new Blob(chunks.concat(central, [new Uint8Array(end.buffer)]), { type: 'application/zip' });
+}
+function dlGeo() {
+  const layers = dlLayers().filter(l => l.pts.length);
+  if (!layers.length) { msg('書き出す対象がありません', 2500); return; }
+  const files = layers.map(l => ({ name: l.name + '.geojson', text: JSON.stringify({ type: 'FeatureCollection', features: l.pts.map(p => ({
+    type: 'Feature', geometry: { type: 'Point', coordinates: [curLon(p), curLat(p)] },
+    properties: Object.fromEntries(dlRows(p)) })) }, null, 1) }));
+  dlBlob(zipStore(files), '蓋調査_図形.zip');
+  msg('図形を書き出しました（' + layers.map(l => l.name + ' ' + l.pts.length + '件').join('・') + '）', 3500);
+}
+function dlExcel() {
+  const layers = dlLayers().filter(l => l.pts.length);
+  if (!layers.length) { msg('書き出す対象がありません', 2500); return; }
+  const head = dlRows(layers[0].pts[0]).map(r => r[0]);
+  const cell = v => '<Cell><Data ss:Type="' + (typeof v === 'number' ? 'Number' : 'String') + '">' + esc(v) + '</Data></Cell>';
+  const xml = '<?xml version="1.0" encoding="UTF-8"?>\n<?mso-application progid="Excel.Sheet"?>\n' +
+    '<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">' +
+    layers.map(l => '<Worksheet ss:Name="' + l.name + '"><Table>' +
+      '<Row>' + head.map(h => cell(h)).join('') + '</Row>' +
+      l.pts.map(p => '<Row>' + dlRows(p).map(r => cell(r[1])).join('') + '</Row>').join('') +
+      '</Table></Worksheet>').join('') + '</Workbook>';
+  dlBlob(new Blob(['\ufeff' + xml], { type: 'application/vnd.ms-excel' }), '蓋調査_納品.xls');
+  msg('Excelを書き出しました', 2500);
+}
+
 let chkDeleting = false;
 function chkDelete() {
   if (chkDeleting) return;
@@ -1294,8 +1397,80 @@ function chkDelete() {
     .deletePoint(ms, TOKEN);
 }
 
+function chkMissing(v) {
+  const out = [];
+  SV.forEach(f => {
+    if (!f.req) return;
+    if (f.showIf) { const k = Object.keys(f.showIf)[0]; if (String(v[k] || '') !== String(f.showIf[k])) return; }
+    if (!v[f.key]) out.push(f.name);
+  });
+  return out;
+}
+function chkHold() {
+  const p = chkPt; if (!p) return;
+  const v = chkReadForm();
+  const missing = chkMissing(v);
+  chkPending = { p: p, mode: 'hold', v: v, missing: missing };
+  const memo = $('cdMemo').value.trim();
+  const rows = [['人孔番号', p[1] || '（人孔番号なし）'], ['リンクキー', p[0]], ['状態', '最終一時保存（社内）']]
+    .concat(SV.map(f => { const c = v[f.key]; if (!c) return null; return [f.name, codeName(f.key, c) + (v._other && v._other[f.key] ? '（' + v._other[f.key] + '）' : '')]; }).filter(Boolean));
+  $('ccBody').innerHTML =
+    '<div style="background:#e0f7fa;border:1.5px solid #00acc1;border-radius:8px;padding:10px 12px;margin:12px 14px 0">' +
+    '<div style="font-weight:bold;color:#00838f">なぜ一時保存にするか（開いたとき先頭に出ます）</div>' +
+    '<div style="margin-top:6px">未入力の項目：' + (missing.length ? esc(missing.join('、')) : 'なし') + '</div>' +
+    '<div style="margin-top:4px">備考：' + (memo ? esc(memo) : '（備考が空です。理由をメモに入れてください）') + '</div></div>' +
+    '<table class="ledger" style="width:100%">' + rows.map(r => '<tr><th>' + esc(r[0]) + '</th><td>' + (r[1] ? esc(r[1]) : '—') + '</td></tr>').join('') + '</table>';
+  $('ccTitle').textContent = '最終一時保存しますか？';
+  $('ccSave').textContent = 'この内容で最終一時保存する';
+  $('ccSave').style.background = '#00acc1';
+  $('chkDetail').style.display = 'none'; $('chkBtns').style.display = 'none';
+  $('chkConfirm').style.display = 'flex'; $('ccBtns').style.display = 'flex';
+  $('ccBody').scrollTop = 0;
+}
+function chkHoldSave() {
+  const pd = chkPending; if (!pd || pd.mode !== 'hold') return;
+  const p = pd.p, v = pd.v;
+  $('ccSave').disabled = true;
+  const memo = $('cdMemo').value.trim();
+  const hist = chkHist(p);
+  hist.push(histLine('最終一時保存（社内）：' + (pd.missing.length ? '未入力 ' + pd.missing.join('、') : '未入力なし') + (memo ? '／' + memo : '')));
+  v._hist = hist.slice(-30);
+  const dr0 = p[11] || {};
+  const dr = {
+    step: 3, noPhoto: !(p[12] && (p[12].fukei || p[12].futa)),
+    status: dr0.status || (p[4] && p[4] !== '一時保存' ? p[4] : '撮影完了'),
+    memo: memo, sv: v, newPos: dr0.newPos || null,
+    chosain: dr0.chosain || (p[13] || {})._worker || '',
+    origStatus: dr0.origStatus || '', hold: true, missing: pd.missing,
+  };
+  google.script.run
+    .withSuccessHandler(r => {
+      $('ccSave').disabled = false;
+      $('chkConfirm').style.display = 'none'; $('ccBtns').style.display = 'none';
+      p[4] = '一時保存'; p[11] = r.draft || dr; p[12] = r.ids || p[12];
+      draw();
+      msg('最終一時保存しました（水色の点が目印です）', 2500);
+      chkPending = null;
+      const ms = String(p[0]);
+      chkList = chkTargets();
+      const ix = chkList.findIndex(q => String(q[0]) === ms);
+      if (ix >= 0 && ix + 1 < chkList.length) chkOpen(ix + 1);
+      else if (ix < 0 && chkList.length) chkOpen(Math.min(chkIdx, chkList.length - 1));
+      else renderChkList();
+    })
+    .withFailureHandler(e => {
+      $('ccSave').disabled = false;
+      if (needLogin(e)) { showLogin('ログインの期限が切れました。ログイン後に続けてください'); return; }
+      msg('最終一時保存できませんでした：' + e.message, 3500);
+    })
+    .saveSurvey({ token: TOKEN, temp: true, mslink: p[0] === 'NEW' ? '' : p[0], isNew: p[0] === 'NEW', draft: dr, chosain: dr.chosain, fukei: null, futa: null });
+}
+
 function chkMark(label) {
   const p = chkPt; if (!p) return;
+  $('ccTitle').textContent = 'この内容で登録しますか？';
+  $('ccSave').textContent = 'この内容で登録する';
+  $('ccSave').style.background = label === '完全完了' ? '#757575' : '#795548';
   const v = chkReadForm();
   const chg = chkChanges(p, v);
   chkPending = { p: p, label: label, v: v, chg: chg };
@@ -1324,6 +1499,7 @@ function chkEditBack() {
 }
 function chkDoSave() {
   const pd = chkPending; if (!pd) return;
+  if (pd.mode === 'hold') { chkHoldSave(); return; }
   const p = pd.p, label = pd.label, v = pd.v;
   $('ccSave').disabled = true;
   const status = label + '（社内チェック済）';
@@ -1471,10 +1647,11 @@ function renderList() {
     ($('lsort').value === 'near' && !myPos ? '　※現在地を取得できないため人孔番号順' : '');
   $('litems').innerHTML = arr.slice(0, 300).map(p => {
     const d = distM(p);
-    const col = (p[5] === '新規' && p[4] !== '一時保存') ? '#1565c0' : colorOf(p[4]);
+    const col = colOfPoint(p);
     const ty = svOf(p, 'type') || origOf(p, 'type');
-    const tag = p[4] === '完全完了（社内チェック済）' ? '<span style="background:#212121;color:#fff;border-radius:4px;padding:1px 7px;font-size:12px;margin-left:6px">✓ 完全完了</span>'
-      : (p[4] === '不明あり（社内チェック済）' ? '<span style="background:#795548;color:#fff;border-radius:4px;padding:1px 7px;font-size:12px;margin-left:6px">不明あり</span>' : '');
+    const tag = (p[11] && p[11].hold) ? '<span style="background:#00acc1;color:#fff;border-radius:4px;padding:1px 7px;font-size:12px;margin-left:6px">最終一時保存</span>'
+      : (p[4] === '完全完了（社内チェック済）' ? '<span style="background:#bdbdbd;color:#333;border-radius:4px;padding:1px 7px;font-size:12px;margin-left:6px">✓ 完全完了</span>'
+      : (p[4] === '不明あり（社内チェック済）' ? '<span style="background:#795548;color:#fff;border-radius:4px;padding:1px 7px;font-size:12px;margin-left:6px">不明あり</span>' : ''));
     return '<div class="li" data-ms="' + p[0] + '"><span class="dot" style="background:' + col + '"></span>' +
       '<div><div class="t1">' + esc(banOf(p) || '（人孔番号なし）') + tag + '</div>' +
       '<div class="t2">リンクキー ' + p[0] + '　' + (p[4] || '未調査') + (ty ? '　' + esc(ty) : '') + '</div></div>' +
