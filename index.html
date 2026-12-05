@@ -271,6 +271,7 @@
     <img class="chkimg" id="cdFuta" style="display:none" onclick="zoomImg(this.src)"><div class="chkcap">蓋アップ（タップで拡大）</div>
     <img class="chkimg" id="cdFukei" style="display:none" onclick="zoomImg(this.src)"><div class="chkcap">全景（タップで拡大）</div>
     <div id="cdNoPhoto" style="color:#888;font-size:14px;display:none">写真はありません</div>
+    <div id="cdRefs" style="display:none;margin:10px 0"></div>
     <div id="cdForm"></div>
     <label class="t">メモ</label>
     <textarea id="cdMemo" rows="2"></textarea>
@@ -409,7 +410,7 @@
 <script src="config.js"></script>
 <script src="device.js?v=20261205a"></script>
 <script>
-const VERSION = '端末版 v20.4';
+const VERSION = '端末版 v20.5';
 const PHOTO_MAX = 1280;   // 写真の長辺(px)。小さいほど送信が速い
 const PHOTO_Q = 0.8;     // JPEG画質
 const COLORS = [
@@ -1285,7 +1286,44 @@ function chkOpen(i) {
       if (!ph.futa && !ph.fukei) $('cdNoPhoto').style.display = 'block';
     }).withFailureHandler(() => { if (chkPt === p) $('cdNoPhoto').style.display = 'block'; }).getPhotos(ids, TOKEN);
   } else $('cdNoPhoto').style.display = 'block';
+  loadTypeRefs(p);
   $('chkDetail').scrollTop = 0;
+}
+
+
+function svTypeOf(q) { return (q[13] && q[13].type) || (q[11] && q[11].sv && q[11].sv.type) || ''; }
+function loadTypeRefs(p) {
+  const box = $('cdRefs'); if (!box) return;
+  box.style.display = 'none'; box.innerHTML = '';
+  const pre = s => String(s || '').replace(/-M\d+$/, '');
+  const myPre = pre(p[1]), myLat = curLat(p), myLon = curLon(p);
+  const M = 111320, kx = M * Math.cos(myLat * Math.PI / 180);
+  const refs = typedPts()
+    .filter(q => String(q[0]) !== String(p[0]) && q[12] && q[12].futa && String(q[12].futa).indexOf('L:') !== 0)
+    .map(q => ({ q: q, d: Math.hypot((curLon(q) - myLon) * kx, (curLat(q) - myLat) * M), same: pre(q[1]) === myPre ? 0 : 1 }))
+    .sort((a, b) => a.same - b.same || a.d - b.d).slice(0, 6);
+  if (!refs.length) return;
+  box.innerHTML = '<div style="font-size:13px;color:#555;margin-bottom:4px">近くの登録済みの蓋（タイプ見比べ）</div><div id="cdRefsRow" style="display:flex;gap:8px;overflow-x:auto;padding-bottom:4px"></div>';
+  box.style.display = 'block';
+  refs.forEach(r => {
+    const t = svTypeOf(r.q);
+    const cell = document.createElement('div');
+    cell.style.cssText = 'flex:0 0 auto;width:104px;text-align:center';
+    cell.innerHTML = '<div style="width:104px;height:104px;background:#eee;border-radius:8px;display:flex;align-items:center;justify-content:center;font-size:12px;color:#888">読み込み中</div>' +
+      '<div style="font-size:12px;margin-top:2px"><b>' + esc(codeName('type', t)) + '</b></div>' +
+      '<div style="font-size:11px;color:#888">' + esc(r.q[1]) + '・' + Math.round(r.d) + 'm</div>' +
+      '<button type="button" class="nochg" style="margin-top:2px" onclick="refPickType(\'' + esc(t) + '\')">このタイプにする</button>';
+    $('cdRefsRow').appendChild(cell);
+    google.script.run.withSuccessHandler(ph => {
+      if (chkPt !== p) return;
+      if (ph && ph.futa) cell.firstChild.outerHTML = '<img src="data:image/jpeg;base64,' + ph.futa + '" style="width:104px;height:104px;object-fit:cover;border-radius:8px" onclick="zoomImg(this.src)">';
+      else cell.firstChild.textContent = '写真なし';
+    }).withFailureHandler(() => { cell.firstChild.textContent = '読込不可'; }).getPhotos(r.q[12], TOKEN);
+  });
+}
+function refPickType(code) {
+  const sel = $('C_type'); if (sel) sel.value = code;
+  typeHintChk(chkPt);
 }
 
 function buildChkForm(p) {
