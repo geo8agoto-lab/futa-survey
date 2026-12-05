@@ -301,7 +301,7 @@
   </div>
   <div style="font-size:13px;color:#666;margin-top:4px">検査が終わった「完全完了」と「不明あり」だけを、レイヤーに分けて書き出します。</div>
   <div id="dlCounts" style="font-size:15px;line-height:2;margin:10px 0"></div>
-  <button type="button" onclick="dlGeo()" style="width:100%;padding:13px;border:none;border-radius:8px;background:#5e35b1;color:#fff;font-size:15px;font-weight:700">図形を書き出す（GeoJSON・レイヤー別ZIP）</button>
+  <button type="button" onclick="dlShape()" style="width:100%;padding:13px;border:none;border-radius:8px;background:#5e35b1;color:#fff;font-size:15px;font-weight:700">図形を書き出す（シェープファイル・レイヤー別ZIP）</button>
   <button type="button" onclick="dlExcel()" style="width:100%;padding:13px;border:none;border-radius:8px;background:#2e7d32;color:#fff;font-size:15px;font-weight:700;margin-top:10px">Excelで書き出す</button>
 </div>
 
@@ -407,7 +407,7 @@
 <script src="config.js"></script>
 <script src="device.js?v=20261205a"></script>
 <script>
-const VERSION = '端末版 v20.0';
+const VERSION = '端末版 v20.1';
 const PHOTO_MAX = 1280;   // 写真の長辺(px)。小さいほど送信が速い
 const PHOTO_Q = 0.8;     // JPEG画質
 const COLORS = [
@@ -1332,7 +1332,7 @@ function zipStore(files) {
   const chunks = [], central = [];
   let offset = 0;
   files.forEach(f => {
-    const nameB = enc.encode(f.name), data = enc.encode(f.text), crc = crc32(data);
+    const nameB = enc.encode(f.name), data = f.bytes || enc.encode(f.text), crc = crc32(data);
     const lh = new DataView(new ArrayBuffer(30));
     lh.setUint32(0, 0x04034b50, true); lh.setUint16(4, 20, true); lh.setUint16(6, 0x0800, true);
     lh.setUint32(14, crc, true); lh.setUint32(18, data.length, true); lh.setUint32(22, data.length, true);
@@ -1351,14 +1351,123 @@ function zipStore(files) {
   end.setUint32(12, cdSize, true); end.setUint32(16, offset, true);
   return new Blob(chunks.concat(central, [new Uint8Array(end.buffer)]), { type: 'application/zip' });
 }
-function dlGeo() {
+let _sjisReady = null;
+function loadSjis() {
+  if (window.Encoding) return Promise.resolve(true);
+  if (_sjisReady) return _sjisReady;
+  _sjisReady = new Promise(res => {
+    const s = document.createElement('script');
+    s.src = 'https://cdn.jsdelivr.net/npm/encoding-japanese@2.0.0/encoding.min.js';
+    s.onload = () => res(!!window.Encoding);
+    s.onerror = () => res(false);
+    document.head.appendChild(s);
+  });
+  return _sjisReady;
+}
+function concatU8(parts) {
+  const n = parts.reduce((a, p) => a + p.length, 0);
+  const out = new Uint8Array(n);
+  let o = 0;
+  parts.forEach(p => { out.set(p, o); o += p.length; });
+  return out;
+}
+function shpHeader(fileLenWords, pts) {
+  const b = new DataView(new ArrayBuffer(100));
+  b.setInt32(0, 9994, false);
+  b.setInt32(24, fileLenWords, false);
+  b.setInt32(28, 1000, true);
+  b.setInt32(32, 1, true);
+  let xmin = 0, ymin = 0, xmax = 0, ymax = 0, first = true;
+  pts.forEach(p => {
+    const x = curLon(p), y = curLat(p);
+    if (first) { xmin = xmax = x; ymin = ymax = y; first = false; }
+    else { if (x < xmin) xmin = x; if (x > xmax) xmax = x; if (y < ymin) ymin = y; if (y > ymax) ymax = y; }
+  });
+  b.setFloat64(36, xmin, true); b.setFloat64(44, ymin, true); b.setFloat64(52, xmax, true); b.setFloat64(60, ymax, true);
+  return new Uint8Array(b.buffer);
+}
+function shpParts(pts, enc) {
+  const recs = pts.map((p, i) => {
+    const rb = new DataView(new ArrayBuffer(28));
+    rb.setInt32(0, i + 1, false);
+    rb.setInt32(4, 10, false);
+    rb.setInt32(8, 1, true);
+    rb.setFloat64(12, curLon(p), true);
+    rb.setFloat64(20, curLat(p), true);
+    return new Uint8Array(rb.buffer);
+  });
+  const shp = concatU8([shpHeader((100 + recs.reduce((a, r) => a + r.length, 0)) / 2, pts)].concat(recs));
+  const shxParts = [shpHeader((100 + pts.length * 8) / 2, pts)];
+  let off = 50;
+  recs.forEach(r => {
+    const e = new DataView(new ArrayBuffer(8));
+    e.setInt32(0, off, false); e.setInt32(4, 10, false);
+    shxParts.push(new Uint8Array(e.buffer));
+    off += r.length / 2;
+  });
+  return { shp: shp, shx: concatU8(shxParts), dbf: dbfBytes(pts, enc) };
+}
+function dbfBytes(pts, enc) {
+  const fields = [
+    { name: 'MSLINK', type: 'N', width: 10, dec: 0, get: p => String(p[0]) },
+    { name: 'BAN', type: 'C', get: p => p[1] || '' },
+    { name: 'STATUS', type: 'C', get: p => p[4] || '' },
+    { name: 'LAT', type: 'N', width: 14, dec: 7, get: p => Number(curLat(p)).toFixed(7) },
+    { name: 'LON', type: 'N', width: 14, dec: 7, get: p => Number(curLon(p)).toFixed(7) },
+  ];
+  SV.forEach(f => fields.push({ name: (f.key.toUpperCase().replace(/[^A-Z0-9_]/g, '').slice(0, 10) || 'F'), type: 'C',
+    get: p => { const sv = p[13] || {}; return sv[f.key] ? codeName(f.key, sv[f.key]) : ''; } }));
+  fields.push({ name: 'OTHER', type: 'C', get: p => { const sv = p[13] || {}; return SV.filter(f => sv._other && sv._other[f.key]).map(f => f.name + '：' + sv._other[f.key]).join('／').slice(0, 80); } });
+  fields.push({ name: 'CHOSAIN', type: 'C', get: p => (p[13] || {})._worker || '' });
+  const rowsB = pts.map(p => fields.map(f => enc(f.get(p))));
+  fields.forEach((f, i) => { if (f.type === 'C') f.width = Math.min(254, Math.max(1, rowsB.reduce((a, r) => Math.max(a, r[i].length), 0))); });
+  const headLen = 32 + fields.length * 32 + 1;
+  const recLen = 1 + fields.reduce((a, f) => a + f.width, 0);
+  const parts = [];
+  const hdr = new DataView(new ArrayBuffer(32));
+  const now = new Date();
+  hdr.setUint8(0, 0x03); hdr.setUint8(1, now.getFullYear() - 1900); hdr.setUint8(2, now.getMonth() + 1); hdr.setUint8(3, now.getDate());
+  hdr.setUint32(4, pts.length, true); hdr.setUint16(8, headLen, true); hdr.setUint16(10, recLen, true);
+  parts.push(new Uint8Array(hdr.buffer));
+  fields.forEach(f => {
+    const d = new Uint8Array(32);
+    d.set(new TextEncoder().encode(f.name).slice(0, 10), 0);
+    d[11] = f.type.charCodeAt(0); d[16] = f.width; d[17] = f.dec || 0;
+    parts.push(d);
+  });
+  parts.push(new Uint8Array([0x0D]));
+  rowsB.forEach(rb => {
+    const rec = new Uint8Array(recLen); rec.fill(0x20);
+    let pos = 1;
+    fields.forEach((f, i) => {
+      const v = rb[i].slice(0, f.width);
+      if (f.type === 'N') rec.set(v, pos + f.width - v.length); else rec.set(v, pos);
+      pos += f.width;
+    });
+    parts.push(rec);
+  });
+  parts.push(new Uint8Array([0x1A]));
+  return concatU8(parts);
+}
+async function dlShape() {
   const layers = dlLayers().filter(l => l.pts.length);
   if (!layers.length) { msg('書き出す対象がありません', 2500); return; }
-  const files = layers.map(l => ({ name: l.name + '.geojson', text: JSON.stringify({ type: 'FeatureCollection', features: l.pts.map(p => ({
-    type: 'Feature', geometry: { type: 'Point', coordinates: [curLon(p), curLat(p)] },
-    properties: Object.fromEntries(dlRows(p)) })) }, null, 1) }));
+  msg('図形を作成中…', 2500);
+  const okSjis = await loadSjis();
+  const enc = okSjis ? (s => new Uint8Array(Encoding.convert(String(s), { to: 'SJIS', type: 'array' })))
+                     : (s => new TextEncoder().encode(String(s)));
+  const prj = 'GEOGCS["GCS_WGS_1984",DATUM["D_WGS_1984",SPHEROID["WGS_1984",6378137.0,298.257223563]],PRIMEM["Greenwich",0.0],UNIT["Degree",0.0174532925199433]]';
+  const files = [];
+  layers.forEach(l => {
+    const parts = shpParts(l.pts, enc);
+    files.push({ name: l.name + '.shp', bytes: parts.shp });
+    files.push({ name: l.name + '.shx', bytes: parts.shx });
+    files.push({ name: l.name + '.dbf', bytes: parts.dbf });
+    files.push({ name: l.name + '.prj', text: prj });
+    files.push({ name: l.name + '.cpg', text: okSjis ? '932' : 'UTF-8' });
+  });
   dlBlob(zipStore(files), '蓋調査_図形.zip');
-  msg('図形を書き出しました（' + layers.map(l => l.name + ' ' + l.pts.length + '件').join('・') + '）', 3500);
+  msg('図形（シェープファイル）を書き出しました' + (okSjis ? '' : '（文字コードはUTF-8です）'), 4000);
 }
 function dlExcel() {
   const layers = dlLayers().filter(l => l.pts.length);
