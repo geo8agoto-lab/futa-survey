@@ -271,6 +271,7 @@
     <div class="hist" id="cdHist">（まだありません）</div>
     <div style="height:8px"></div>
     <button type="button" id="cdNext" class="lclose" style="width:auto;padding:0 12px;font-size:15px" onclick="chkSkip()">次へ（付けないで進む）→</button>
+    <button type="button" id="cdDel" style="display:none;width:100%;margin-top:14px;padding:11px;border:1.5px solid #c62828;background:#fff;color:#c62828;border-radius:8px;font-size:14px;font-weight:700" onclick="chkDelete()">この新規登録を削除する（社内判断）</button>
   </div>
   <div id="chkConfirm">
     <div style="padding:12px 14px 0;font-size:18px;font-weight:bold">この内容で登録しますか？</div>
@@ -387,9 +388,9 @@
 </div>
 
 <script src="config.js"></script>
-<script src="device.js?v=20261203f"></script>
+<script src="device.js?v=20261205a"></script>
 <script>
-const VERSION = '端末版 v19.8';
+const VERSION = '端末版 v19.9';
 const PHOTO_MAX = 1280;   // 写真の長辺(px)。小さいほど送信が速い
 const PHOTO_Q = 0.8;     // JPEG画質
 const COLORS = [
@@ -1200,6 +1201,7 @@ function chkOpen(i) {
   buildChkForm(p);
   $('cdMemo').value = (p[11] && p[11].memo) || '';
   chkShowRing(p);
+  $('cdDel').style.display = p[5] === '新規' ? 'block' : 'none';
   const h = chkHist(p);
   $('cdHist').innerHTML = h.length ? h.map(esc).join('<br>') : '（まだありません）';
   ['cdFuta', 'cdFukei'].forEach(id => { $(id).style.display = 'none'; $(id).src = ''; });
@@ -1270,6 +1272,28 @@ function zoomImg(src) { if (!src) return; $('zoomImg').src = src; $('zoom').clas
 function closeZoom() { $('zoom').classList.remove('open'); $('zoomImg').src = ''; }
 function chkBack() { $('chkConfirm').style.display = 'none'; $('ccBtns').style.display = 'none'; chkList = chkTargets(); renderChkList(); }
 function chkSkip() { if (chkIdx + 1 < chkList.length) chkOpen(chkIdx + 1); else chkBack(); }
+let chkDeleting = false;
+function chkDelete() {
+  if (chkDeleting) return;
+  const p = DATA.pts.find(q => String(q[0]) === String(chkCur));
+  if (!p || p[5] !== '新規') { msg('削除できるのは新規登録だけです', 2500); return; }
+  if (!confirm('新規登録（リンクキー ' + chkCur + '）を削除しますか？\n\n・社内で不要と判断した新規登録だけを消す機能です\n・調査の内容も消えます（写真はドライブのゴミ箱へ移り、30日以内なら戻せます）\n・削除すると元に戻せません')) return;
+  chkDeleting = true;
+  const ms = String(chkCur);
+  const nx = chkNextIdx();
+  google.script.run
+    .withSuccessHandler(() => {
+      chkDeleting = false;
+      const i = DATA.pts.findIndex(q => String(q[0]) === ms);
+      if (i >= 0) DATA.pts.splice(i, 1);
+      draw();
+      msg('削除しました', 2500);
+      if (nx) chkOpen(nx); else renderChkList();
+    })
+    .withFailureHandler(e => { chkDeleting = false; msg('削除できませんでした：' + ((e && e.message) || e), 4500); })
+    .deletePoint(ms, TOKEN);
+}
+
 function chkMark(label) {
   const p = chkPt; if (!p) return;
   const v = chkReadForm();
