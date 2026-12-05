@@ -212,6 +212,7 @@
   <button onclick="openList()">リスト</button>
   <button onclick="openChk()" style="background:#0f766e">✓チェック</button>
   <button onclick="openChkF()" style="background:#00838f">最終チェック</button>
+  <button onclick="openChkP()" style="background:#6a1b9a">パターン確認</button>
   <button onclick="openDl()" style="background:#5e35b1">納品</button>
   <button id="bNew" onclick="startNew()" style="background:#1565c0">＋新規</button>
   <button onclick="locate()">現在地</button>
@@ -408,7 +409,7 @@
 <script src="config.js"></script>
 <script src="device.js?v=20261205a"></script>
 <script>
-const VERSION = '端末版 v20.3';
+const VERSION = '端末版 v20.4';
 const PHOTO_MAX = 1280;   // 写真の長辺(px)。小さいほど送信が速い
 const PHOTO_Q = 0.8;     // JPEG画質
 const COLORS = [
@@ -1186,7 +1187,18 @@ function histLine(text) {
 const CHK_DONE = ['完全完了（社内チェック済）', '不明あり（社内チェック済）'];
 let chkList = [], chkIdx = -1, chkPt = null;
 let chkMode = 'norm';
+let patMap = {};
 function chkTargets() {
+  if (chkMode === 'pat') {
+    patMap = {};
+    return (DATA.pts || []).filter(p => {
+      const t = (p[13] && p[13].type) || (p[11] && p[11].sv && p[11].sv.type) || '';
+      if (!t) return false;
+      const c = typeCand(p);
+      if (c && c.code !== t) { patMap[String(p[0])] = { now: t, cand: c }; return true; }
+      return false;
+    }).sort((a, b) => String(a[1] || '').localeCompare(String(b[1] || '')));
+  }
   if (chkMode === 'final') {
     return (DATA.pts || []).filter(p => p[11] && p[11].hold)
       .sort((a, b) => String(a[1] || '').localeCompare(String(b[1] || '')));
@@ -1204,9 +1216,10 @@ function chkTargets() {
 }
 function openChk() { chkMode = 'norm'; openChkCommon(); }
 function openChkF() { chkMode = 'final'; openChkCommon(); }
+function openChkP() { chkMode = 'pat'; openChkCommon(); }
 function openChkCommon() {
   if (!DATA || !DATA.pts) return;
-  $('chkTitle').textContent = chkMode === 'final' ? '最終チェック（管理者）' : '社内チェック';
+  $('chkTitle').textContent = chkMode === 'final' ? '最終チェック（管理者）' : (chkMode === 'pat' ? 'パターン確認' : '社内チェック');
   chkList = chkTargets(); chkIdx = -1; chkPt = null;
   renderChkList();
   $('chk').classList.add('open');
@@ -1218,7 +1231,9 @@ function renderChkList() {
   $('chkConfirm').style.display = 'none'; $('ccBtns').style.display = 'none';
   $('chkItems').style.display = 'block';
   const nReg = chkList.filter(p => p[4] !== '一時保存').length;
-  $('chkCount').textContent = chkMode === 'final'
+  $('chkCount').textContent = chkMode === 'pat'
+    ? (chkList.length ? '過去の実績と違うタイプ ' + chkList.length + ' 件（タップで写真を見て確認できます）' : '実績と違うタイプはありません')
+    : chkMode === 'final'
     ? (chkList.length ? '最終一時保存 ' + chkList.length + ' 件（管理者の最終チェック）' : '最終一時保存はありません')
     : (chkList.length ? '残り ' + chkList.length + ' 件（登録 ' + nReg + ' 件・一時保存 ' + (chkList.length - nReg) + ' 件）　古い調査日から順に並んでいます' : 'チェック待ちはありません');
   $('chkItems').innerHTML = chkList.map((p, i) => {
@@ -1227,7 +1242,8 @@ function renderChkList() {
       '<span class="dot" style="background:' + colOfPoint(p) + ';flex:0 0 auto"></span>' +
       '<div style="flex:1;min-width:0"><b>' + esc(p[1] || '（人孔番号なし）') + '</b>　' + esc(p[4] || '') + (p[11] && p[11].hold ? '（最終一時保存）' : '') +
       '<div style="font-size:12px;color:#888">' + esc(sv._date || '') + (sv._worker ? '　' + esc(sv._worker) : '') + '　リンクキー ' + esc(p[0]) + '</div>' +
-      (p[11] && p[11].hold ? '<div style="font-size:12px;color:#00838f">備考：' + esc(p[11].memo || '（なし）') + '／未入力：' + esc(((p[11].missing || []).join('、')) || 'なし') + '</div>' : '') + '</div>' +
+      (p[11] && p[11].hold ? '<div style="font-size:12px;color:#00838f">備考：' + esc(p[11].memo || '（なし）') + '／未入力：' + esc(((p[11].missing || []).join('、')) || 'なし') + '</div>' : '') +
+      (chkMode === 'pat' && patMap[String(p[0])] ? '<div style="font-size:12px;color:#b71c1c">いま：' + esc(codeName('type', patMap[String(p[0])].now)) + '／実績では：' + esc(codeName('type', patMap[String(p[0])].cand.code)) + '（' + patMap[String(p[0])].cand.total + '件中' + patMap[String(p[0])].cand.n + '件）</div>' : '') + '</div>' +
       (hasPh ? '<span>📷</span>' : '') + '<span style="color:#999">›</span></div>';
   }).join('');
 }
@@ -1432,13 +1448,20 @@ function roadHintChk(p) {
 
 // ---------- タイプの候補（過去の選択の蓄積から） ----------
 let typeCandCur = null;
+let _typedCache = null, _typedFor = null;
+function typedPts() {
+  if (_typedFor === DATA.pts && _typedCache) return _typedCache;
+  _typedFor = DATA.pts;
+  _typedCache = (DATA.pts || []).filter(q => (q[13] && q[13].type) || (q[11] && q[11].sv && q[11].sv.type));
+  return _typedCache;
+}
 function typeCand(p) {
   if (!DATA || !DATA.pts || !p) return null;
   const pre = s => String(s || '').replace(/-M\d+$/, '');
   const myPre = pre(p[1]), myLat = curLat(p), myLon = curLon(p);
   const M = 111320, kx = M * Math.cos(myLat * Math.PI / 180);
   const cnt = {}; let total = 0;
-  DATA.pts.forEach(q => {
+  typedPts().forEach(q => {
     if (q === p || String(q[0]) === String(p[0])) return;
     const t = (q[13] && q[13].type) || (q[11] && q[11].sv && q[11].sv.type) || '';
     if (!t) return;
