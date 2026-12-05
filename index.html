@@ -277,10 +277,6 @@
     <div id="cdHold" style="display:none;background:#e0f7fa;border:1.5px solid #00acc1;border-radius:8px;padding:8px 10px;margin:8px 0;font-size:13px"></div>
     <img class="chkimg" id="cdFuta" style="display:none" onclick="zoomImg(this.src)"><div class="chkcap">蓋アップ（タップで拡大）</div>
     <div id="cdRefs" style="display:none;margin:10px 0"></div>
-    <div style="margin:10px 0">
-      <button type="button" id="cdImgBtn" class="nochg" style="font-weight:700" onclick="imgCandRun()">画像に近い候補を探す（オンライン）</button>
-      <div id="cdImgRes" style="font-size:13px;margin-top:6px"></div>
-    </div>
     <img class="chkimg" id="cdFukei" style="display:none;width:50%" onclick="zoomImg(this.src)"><div class="chkcap">全景（タップで拡大）</div>
     <div id="cdNoPhoto" style="color:#888;font-size:14px;display:none">写真はありません</div>
     <div id="cdForm"></div>
@@ -421,9 +417,8 @@
 
 <script src="config.js"></script>
 <script src="device.js?v=20261205a"></script>
-<script src="extra.js?v=20261205a"></script>
 <script>
-const VERSION = '端末版 v20.15';
+const VERSION = '端末版 v20.16';
 const PHOTO_MAX = 1280;   // 写真の長辺(px)。小さいほど送信が速い
 const PHOTO_Q = 0.8;     // JPEG画質
 const COLORS = [
@@ -965,6 +960,7 @@ function openPanel(ms, dr, opt) {
   if (draftOrig) $('pSub').textContent += '　（一時保存前：' + draftOrig + '）';
   prefillLedger();                        // 未入力の項目は台帳の値から
   wizF = {}; wizC = {};
+  if (!ROADS) loadRoads();
   roadHintField();
   typeHintField();
   tsyuGateInit();                         // 耐荷重は「変更なし／他を選ぶ」から始める
@@ -1311,9 +1307,6 @@ function chkOpen(i) {
     }).withFailureHandler(() => { if (chkPt === p) $('cdNoPhoto').style.display = 'block'; }).getPhotos(ids, TOKEN);
   } else $('cdNoPhoto').style.display = 'block';
   loadTypeRefs(p);
-  if ($('cdImgRes')) $('cdImgRes').innerHTML = '';
-  if ($('cdImgBtn')) $('cdImgBtn').disabled = false;
-  imgCandBusy = false;
   $('chkDetail').scrollTop = 0;
 }
 
@@ -1377,6 +1370,7 @@ function buildChkForm(p) {
     const el = $('C_' + f.key); if (el) el.value = v[f.key] || '';
     const ot = $('CO_' + f.key); if (ot && v._other && v._other[f.key]) ot.value = v._other[f.key];
   });
+  if (!ROADS) loadRoads();
   roadHintChk(p);
   typeHintChk(p);
 }
@@ -1451,11 +1445,13 @@ function loadRoads() {
   parts.forEach(([key, url], ix) => {
     const slot = 'abc'[ix];
     try { const c = localStorage.getItem(key); if (c) got[slot] = JSON.parse(c); } catch (e) {}
-    fetch(url).then(r => { if (!r.ok) throw 0; return r.text(); }).then(t => {
+    const handle = t => {
       try { localStorage.setItem(key, t); } catch (e) {}
       got[slot] = JSON.parse(t); apply();
       roadHintField(); if (chkPt) roadHintChk(chkPt);
-    }).catch(() => {});
+    };
+    fetch(url).then(r => { if (!r.ok) throw 0; return r.text(); }).then(handle)
+      .catch(() => { fetch('https://geo8agoto-lab.github.io/futa-survey/' + url).then(r => { if (!r.ok) throw 0; return r.text(); }).then(handle).catch(() => {}); });
   });
   apply();
 }
@@ -1528,7 +1524,16 @@ function roadHintField() {
   const el = $('svHintDoro'), sel = $('S_doro_syu');
   if (!el || !sel || !cur) return;
   const cand = roadCand(curLon(cur), curLat(cur));
-  if (!cand) { showRoadNearest(el, curLon(cur), curLat(cur)); return; }
+  if (!cand) {
+    if (!ROADS) {
+      el.innerHTML = '道路データを読み込めていません。電波のある場所で開くと、道路の候補が出ます。';
+      el.style.background = '#f5f5f5'; el.style.borderColor = '#bbb';
+      el.style.display = 'block';
+      loadRoads();
+      return;
+    }
+    showRoadNearest(el, curLon(cur), curLat(cur)); return;
+  }
   el.style.background = '#e8f5e9'; el.style.borderColor = '#43a047';
   const already = !!sel.value;
   if (!already) { sel.value = cand.code; svChange(); }
@@ -1539,7 +1544,16 @@ function roadHintChk(p) {
   const el = $('cdHintDoro'), sel = $('C_doro_syu');
   if (!el || !sel || !p) return;
   const cand = roadCand(curLon(p), curLat(p));
-  if (!cand) { showRoadNearest(el, curLon(p), curLat(p)); return; }
+  if (!cand) {
+    if (!ROADS) {
+      el.innerHTML = '道路データを読み込めていません。電波のある場所で開くと、道路の候補が出ます。';
+      el.style.background = '#f5f5f5'; el.style.borderColor = '#bbb';
+      el.style.display = 'block';
+      loadRoads();
+      return;
+    }
+    showRoadNearest(el, curLon(p), curLat(p)); return;
+  }
   el.style.background = '#e8f5e9'; el.style.borderColor = '#43a047';
   const already = !!sel.value;
   if (!already) sel.value = cand.code;
