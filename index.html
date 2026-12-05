@@ -418,7 +418,7 @@
 <script src="config.js"></script>
 <script src="device.js?v=20261205a"></script>
 <script>
-const VERSION = '端末版 v20.11';
+const VERSION = '端末版 v20.12';
 const PHOTO_MAX = 1280;   // 写真の長辺(px)。小さいほど送信が速い
 const PHOTO_Q = 0.8;     // JPEG画質
 const COLORS = [
@@ -1526,8 +1526,7 @@ function typeTotals() {
   typeTotalsCache = { src: DATA.pts, map: map };
   return map;
 }
-function typeCand(p) {
-  if (!DATA || !DATA.pts || !p) return null;
+function typePool(p) {
   const pre = s => String(s || '').replace(/-M\d+$/, '');
   const myPre = pre(p[1]), myLat = curLat(p), myLon = curLon(p);
   const M = 111320, kx = M * Math.cos(myLat * Math.PI / 180);
@@ -1542,10 +1541,15 @@ function typeCand(p) {
     if (!near) return;
     cnt[t] = (cnt[t] || 0) + 1; total++;
   });
-  if (total < 3) return null;
+  return { cnt: cnt, total: total };
+}
+function typeCand(p) {
+  if (!DATA || !DATA.pts || !p) return null;
+  const pool = typePool(p);
+  if (pool.total < 3) return null;
   let top = '', n = 0;
-  Object.keys(cnt).forEach(k => { if (cnt[k] > n) { n = cnt[k]; top = k; } });
-  if (n >= 3 && n / total >= 0.8) return { code: top, n: n, total: total };
+  Object.keys(pool.cnt).forEach(k => { if (pool.cnt[k] > n) { n = pool.cnt[k]; top = k; } });
+  if (n >= 3 && n / pool.total >= 0.8) return { code: top, n: n, total: pool.total };
   return null;
 }
 function typeHintHtml(cand, selVal) {
@@ -1573,7 +1577,24 @@ function typeHintChk(p) {
   if (!el || !sel || !p) return;
   const cand = typeCand(p);
   typeCandCur = cand;
-  if (!cand) { el.style.display = 'none'; return; }
+  el.style.background = '#fff8e1'; el.style.borderColor = '#f9a825';
+  if (!cand) {
+    const pool = typePool(p);
+    if (pool.total >= 1) {
+      const items = Object.keys(pool.cnt).sort((a, b) => pool.cnt[b] - pool.cnt[a]).slice(0, 3)
+        .map(k => esc(codeName('type', k)) + ' ' + pool.cnt[k] + '件').join('・');
+      el.innerHTML = '付近の実績：' + items + '（調査済み ' + pool.total + ' 件）。はっきりした候補はありません。';
+      el.style.background = '#f5f5f5'; el.style.borderColor = '#bbb';
+      el.style.display = 'block';
+    } else el.style.display = 'none';
+    return;
+  }
+  if (sel.value === cand.code) {
+    el.innerHTML = '付近の実績でも <b>' + esc(codeName('type', cand.code)) + '</b> が多いです（調査済み ' + cand.total + ' 件中 ' + cand.n + ' 件）。<b>現場で選んだタイプと一致しています。</b>このタイプは全体で ' + (typeTotals()[cand.code] || 0) + ' 件選ばれています。';
+    el.style.background = '#e8f5e9'; el.style.borderColor = '#66bb6a';
+    el.style.display = 'block';
+    return;
+  }
   const html = typeHintHtml(cand, sel.value).replace(/typeAccept\('F'\)/g, "typeAccept('C')");
   if (!html) { el.style.display = 'none'; return; }
   el.innerHTML = html;
