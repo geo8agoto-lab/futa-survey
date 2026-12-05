@@ -414,7 +414,7 @@
 <script src="config.js"></script>
 <script src="device.js?v=20261205a"></script>
 <script>
-const VERSION = '端末版 v20.9';
+const VERSION = '端末版 v20.10';
 const PHOTO_MAX = 1280;   // 写真の長辺(px)。小さいほど送信が速い
 const PHOTO_Q = 0.8;     // JPEG画質
 const COLORS = [
@@ -1317,7 +1317,7 @@ function loadTypeRefs(p) {
     cell.style.cssText = 'flex:0 0 auto;width:104px;text-align:center';
     cell.innerHTML = '<div style="width:104px;height:104px;background:#eee;border-radius:8px;display:flex;align-items:center;justify-content:center;font-size:12px;color:#888">読み込み中</div>' +
       '<div style="font-size:12px;margin-top:2px"><b>' + esc(codeName('type', t)) + '</b></div>' +
-      '<div style="font-size:11px;color:#888">' + esc(r.q[1]) + '・' + Math.round(r.d) + 'm</div>' +
+      '<div style="font-size:11px;color:#888">' + esc(r.q[1]) + '・' + Math.round(r.d) + 'm・全体' + (typeTotals()[t] || 0) + '件</div>' +
       '<button type="button" class="nochg" style="margin-top:2px" onclick="refPickType(\'' + esc(t) + '\')">このタイプにする</button>';
     $('cdRefsRow').appendChild(cell);
     google.script.run.withSuccessHandler(ph => {
@@ -1505,6 +1505,14 @@ function typedPts() {
   _typedCache = (DATA.pts || []).filter(q => (q[13] && q[13].type) || (q[11] && q[11].sv && q[11].sv.type));
   return _typedCache;
 }
+let typeTotalsCache = null;
+function typeTotals() {
+  if (typeTotalsCache && typeTotalsCache.src === DATA.pts) return typeTotalsCache.map;
+  const map = {};
+  typedPts().forEach(q => { const t = svTypeOf(q); if (t) map[t] = (map[t] || 0) + 1; });
+  typeTotalsCache = { src: DATA.pts, map: map };
+  return map;
+}
 function typeCand(p) {
   if (!DATA || !DATA.pts || !p) return null;
   const pre = s => String(s || '').replace(/-M\d+$/, '');
@@ -1529,7 +1537,7 @@ function typeCand(p) {
 }
 function typeHintHtml(cand, selVal) {
   const nm = codeName('type', cand.code);
-  const base = '今までの例では、この付近は<b>' + esc(nm) + '</b>が多いです（調査済み ' + cand.total + ' 件中 ' + cand.n + ' 件）。';
+  const base = '今までの例では、この付近は<b>' + esc(nm) + '</b>が多いです（調査済み ' + cand.total + ' 件中 ' + cand.n + ' 件）。このタイプは全体で ' + (typeTotals()[cand.code] || 0) + ' 件選ばれています。';
   if (!selVal) return base + 'これで登録しますか？違えば選び直してください。' +
     '<div style="margin-top:6px"><button type="button" class="nochg" onclick="typeAccept(\'F\')">' + esc(nm) + ' にする</button></div>';
   if (selVal === cand.code) return '';
@@ -1588,7 +1596,7 @@ function wizHtml(st, pre) {
   if (st.design === 'ukai') s += '<div style="font-size:13px;color:#555;margin:6px 0 4px">穴の形と数は？</div><div>' + WIZ_HOLES.map(d => btn('holes', d[0], d[1])).join('') + '</div>';
   const cs = wizCands(st);
   const tc = typeCandCur;
-  s += '<div style="margin-top:6px;font-size:13px">候補：' + (cs.length ? cs.map(c => '<button type="button" class="nochg" style="margin:0 4px 4px 0;font-weight:700" onclick="wizPick(\'' + pre + '\',\'' + c + '\')">' + esc(codeName('type', c)) + (tc && tc.code === c ? '（付近の実績で最多）' : '') + '</button>').join('') : 'なし') + '</div>';
+  s += '<div style="margin-top:6px;font-size:13px">候補：' + (cs.length ? cs.map(c => '<button type="button" class="nochg" style="margin:0 4px 4px 0;font-weight:700" onclick="wizPick(\'' + pre + '\',\'' + c + '\')">' + esc(codeName('type', c)) + '（全体' + (typeTotals()[c] || 0) + '件）' + (tc && tc.code === c ? '（付近の実績で最多）' : '') + '</button>').join('') : 'なし') + '</div>';
   return s;
 }
 function wizRender(pre) {
