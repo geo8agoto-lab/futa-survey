@@ -408,7 +408,7 @@
 <script src="config.js"></script>
 <script src="device.js?v=20261205a"></script>
 <script>
-const VERSION = '端末版 v20.2';
+const VERSION = '端末版 v20.3';
 const PHOTO_MAX = 1280;   // 写真の長辺(px)。小さいほど送信が速い
 const PHOTO_Q = 0.8;     // JPEG画質
 const COLORS = [
@@ -663,7 +663,9 @@ function buildSvForm() {
       (f.other ? '<input type="text" class="other" id="O_' + f.key + '" placeholder="その他の内容を記入" oninput="svChange()">' : '') +
       (f.hint ? '<div class="hint">' + esc(f.hint) + '</div>' : '') +
       (f.key === 'doro_syu' ? '<div id="svHintDoro" style="display:none;background:#e8f5e9;border:1.5px solid #43a047;border-radius:8px;padding:8px 10px;margin-top:8px;font-size:13px"></div>' : '') +
-      (f.key === 'type' ? '<div id="svHintType" style="display:none;background:#fff8e1;border:1.5px solid #f9a825;border-radius:8px;padding:8px 10px;margin-top:8px;font-size:13px"></div>' : '') + '</div>';
+      (f.key === 'type' ? '<div id="svHintType" style="display:none;background:#fff8e1;border:1.5px solid #f9a825;border-radius:8px;padding:8px 10px;margin-top:8px;font-size:13px"></div>' +
+        '<div style="margin-top:6px"><button type="button" class="nochg" onclick="wizToggle(\'sv\')">見分けで探す</button></div>' +
+        '<div id="svTypeWiz" style="display:none;margin-top:6px;background:#f5f5f5;border-radius:8px;padding:8px 10px"></div>' : '') + '</div>';
   }).join('');
 }
 // 台帳のコード（プルダウンにあるものだけ）
@@ -947,6 +949,7 @@ function openPanel(ms, dr, opt) {
   draftOrig = (dr && dr.origStatus) || '';
   if (draftOrig) $('pSub').textContent += '　（一時保存前：' + draftOrig + '）';
   prefillLedger();                        // 未入力の項目は台帳の値から
+  wizF = {}; wizC = {};
   roadHintField();
   typeHintField();
   tsyuGateInit();                         // 耐荷重は「変更なし／他を選ぶ」から始める
@@ -1278,7 +1281,9 @@ function buildChkForm(p) {
       '<select id="C_' + f.key + '"' + (f.key === 'type' ? ' onchange="typeHintChk(chkPt)"' : '') + '>' + opts + '</select>' +
       (f.other ? '<input type="text" class="other" id="CO_' + f.key + '" placeholder="その他の内容を記入" style="display:block;width:100%;margin-top:6px;box-sizing:border-box">' : '') +
       (f.key === 'doro_syu' ? '<div id="cdHintDoro" style="display:none;background:#e8f5e9;border:1.5px solid #43a047;border-radius:8px;padding:8px 10px;margin-top:8px;font-size:13px"></div>' : '') +
-      (f.key === 'type' ? '<div id="cdHintType" style="display:none;background:#fff8e1;border:1.5px solid #f9a825;border-radius:8px;padding:8px 10px;margin-top:8px;font-size:13px"></div>' : '') + '</div>';
+      (f.key === 'type' ? '<div id="cdHintType" style="display:none;background:#fff8e1;border:1.5px solid #f9a825;border-radius:8px;padding:8px 10px;margin-top:8px;font-size:13px"></div>' +
+        '<div style="margin-top:6px"><button type="button" class="nochg" onclick="wizToggle(\'cd\')">見分けで探す</button></div>' +
+        '<div id="cdTypeWiz" style="display:none;margin-top:6px;background:#f5f5f5;border-radius:8px;padding:8px 10px"></div>' : '') + '</div>';
   }).join('');
   SV.forEach(f => {
     const el = $('C_' + f.key); if (el) el.value = v[f.key] || '';
@@ -1488,6 +1493,54 @@ function typeAccept(which) {
   } else {
     const sel = $('C_type'); if (!sel) return;
     sel.value = typeCandCur.code; typeHintChk(chkPt);
+  }
+}
+
+// ---------- タイプの見分け（見本表の特徴から候補を絞る） ----------
+const TYPE_GUIDE = [
+  ['A0', 'conc', ''], ['C', 'kikko', ''], ['A1', 'grid', ''],
+  ['A2', 'ukai', 'kagi2koji1'], ['A3', 'ukai', 'kagi2'],
+  ['B1', 'ukai', 'bar1koji2'], ['B2', 'ukai', 'koji3'],
+  ['DO', 'ukai', 'dkei'], ['DH', 'ukai', 'dkei'], ['DS', 'ukai', 'dkei'],
+];
+const WIZ_DESIGN = [['conc', 'コンクリート蓋'], ['kikko', '亀甲模様'], ['grid', '格子模様（取っ手あり）'], ['ukai', '鵜飼デザイン']];
+const WIZ_HOLES = [['kagi2koji1', 'かぎ穴×2＋こじり穴×1'], ['kagi2', 'かぎ穴×2のみ'], ['bar1koji2', '長バール穴×1＋こじり穴×2'], ['koji3', 'こじり穴×3'], ['dkei', 'どれでもない（刻印で判断）']];
+let wizF = {}, wizC = {};
+function wizCands(st) {
+  return TYPE_GUIDE.filter(g => (!st.design || g[1] === st.design) && (st.design !== 'ukai' || !st.holes || g[2] === st.holes)).map(g => g[0]);
+}
+function wizHtml(st, pre) {
+  const btn = (grp, val, label) => '<button type="button" class="nochg" style="' + (st[grp] === val ? 'background:#1a73e8;color:#fff;border-color:#1a73e8;' : '') + 'margin:0 4px 4px 0" onclick="wizSet(\'' + pre + '\',\'' + grp + '\',\'' + val + '\')">' + label + '</button>';
+  let s = '<div style="font-size:13px;color:#555;margin-bottom:4px">デザインは？</div><div>' + WIZ_DESIGN.map(d => btn('design', d[0], d[1])).join('') + '</div>';
+  if (st.design === 'ukai') s += '<div style="font-size:13px;color:#555;margin:6px 0 4px">穴の形と数は？</div><div>' + WIZ_HOLES.map(d => btn('holes', d[0], d[1])).join('') + '</div>';
+  const cs = wizCands(st);
+  const tc = typeCandCur;
+  s += '<div style="margin-top:6px;font-size:13px">候補：' + (cs.length ? cs.map(c => '<button type="button" class="nochg" style="margin:0 4px 4px 0;font-weight:700" onclick="wizPick(\'' + pre + '\',\'' + c + '\')">' + esc(codeName('type', c)) + (tc && tc.code === c ? '（付近の実績で最多）' : '') + '</button>').join('') : 'なし') + '</div>';
+  return s;
+}
+function wizRender(pre) {
+  const el = $(pre + 'TypeWiz'); if (!el) return;
+  el.innerHTML = wizHtml(pre === 'sv' ? wizF : wizC, pre);
+}
+function wizSet(pre, grp, val) {
+  const st = pre === 'sv' ? wizF : wizC;
+  st[grp] = st[grp] === val ? '' : val;
+  if (grp === 'design' && st.design !== 'ukai') st.holes = '';
+  wizRender(pre);
+}
+function wizToggle(pre) {
+  const el = $(pre + 'TypeWiz'); if (!el) return;
+  const open = el.style.display !== 'block';
+  el.style.display = open ? 'block' : 'none';
+  if (open) wizRender(pre);
+}
+function wizPick(pre, code) {
+  if (pre === 'sv') {
+    const sel = $('S_type'); if (sel) { sel.value = code; svChange(); }
+    wizToggle('sv'); typeHintField();
+  } else {
+    const sel = $('C_type'); if (sel) sel.value = code;
+    wizToggle('cd'); typeHintChk(chkPt);
   }
 }
 
