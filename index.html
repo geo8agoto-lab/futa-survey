@@ -93,6 +93,9 @@
   #ccBody { flex: 1; overflow-y: auto; padding: 10px 14px; min-height: 0; }
   #ccBody .chg { background: #fff3cd; }
   .chkimg { width: 100%; border-radius: 8px; background: #eee; }
+  #cmp { position: fixed; top: 12px; right: 12px; width: min(44vw, 560px); z-index: 2100; background: #fff; border-radius: 10px; box-shadow: 0 8px 30px rgba(0,0,0,.35); display: none; padding: 8px; box-sizing: border-box; }
+  #cmp img { width: 100%; border-radius: 8px; display: block; }
+  @media (max-width: 760px) { #cmp { width: 92vw; } }
   .chkcap { font-size: 13px; color: #666; margin: 2px 0 8px; }
   .chkbtns { display: flex; gap: 8px; padding: 10px 14px; border-top: 1px solid #ddd; }
   .chkbtns button { flex: 1; font-size: 17px; padding: 14px 6px; border: 0; border-radius: 8px; color: #fff; }
@@ -296,6 +299,7 @@
   </div>
 </div>
 
+<div id="cmp"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px"><b id="cmpTitle" style="font-size:14px"></b><button class="lclose" onclick="closeCmp()">×</button></div><img id="cmpImg" alt=""></div>
 <div id="zoom" onclick="closeZoom()"><img id="zoomImg"><button type="button" class="zclose">×</button></div>
 
 <div id="dl">
@@ -410,7 +414,7 @@
 <script src="config.js"></script>
 <script src="device.js?v=20261205a"></script>
 <script>
-const VERSION = '端末版 v20.8';
+const VERSION = '端末版 v20.9';
 const PHOTO_MAX = 1280;   // 写真の長辺(px)。小さいほど送信が速い
 const PHOTO_Q = 0.8;     // JPEG画質
 const COLORS = [
@@ -1225,7 +1229,8 @@ function openChkCommon() {
   renderChkList();
   $('chk').classList.add('open');
 }
-function closeChk() { $('chk').classList.remove('open'); chkPt = null; chkShowRing(null); }
+function closeChk() {
+  closeCmp(); $('chk').classList.remove('open'); chkPt = null; chkShowRing(null); }
 function renderChkList() {
   chkPt = null; chkShowRing(null);
   $('chkDetail').style.display = 'none'; $('chkBtns').style.display = 'none';
@@ -1258,6 +1263,7 @@ function chkHist(p) {
   return ((p[13] && p[13]._hist) || []).concat((p[11] && p[11].sv && p[11].sv._hist) || []);
 }
 function chkOpen(i) {
+  closeCmp();
   chkIdx = i; chkPt = chkList[i];
   const p = chkPt; if (!p) { renderChkList(); return; }
   $('chkItems').style.display = 'none';
@@ -1316,11 +1322,17 @@ function loadTypeRefs(p) {
     $('cdRefsRow').appendChild(cell);
     google.script.run.withSuccessHandler(ph => {
       if (chkPt !== p) return;
-      if (ph && ph.futa) cell.firstChild.outerHTML = '<img src="data:image/jpeg;base64,' + ph.futa + '" style="width:104px;height:104px;object-fit:cover;border-radius:8px" onclick="zoomImg(this.src)">';
+      if (ph && ph.futa) cell.firstChild.outerHTML = '<img src="data:image/jpeg;base64,' + ph.futa + '" style="width:104px;height:104px;object-fit:cover;border-radius:8px;cursor:pointer" onclick="cmpShow(this.src, \'' + esc(codeName('type', t)) + '・' + esc(r.q[1]) + '\')">';
       else cell.firstChild.textContent = '写真なし';
     }).withFailureHandler(() => { cell.firstChild.textContent = '読込不可'; }).getPhotos(r.q[12], TOKEN);
   });
 }
+function cmpShow(src, title) {
+  $('cmpImg').src = src;
+  $('cmpTitle').textContent = title || '';
+  $('cmp').style.display = 'block';
+}
+function closeCmp() { $('cmp').style.display = 'none'; $('cmpImg').src = ''; }
 function refPickType(code) {
   const sel = $('C_type'); if (sel) sel.value = code;
   typeHintChk(chkPt);
