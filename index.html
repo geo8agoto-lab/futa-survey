@@ -418,7 +418,7 @@
 <script src="config.js"></script>
 <script src="device.js?v=20261205a"></script>
 <script>
-const VERSION = '端末版 v20.20';
+const VERSION = '端末版 v20.21';
 const PHOTO_MAX = 1280;   // 写真の長辺(px)。小さいほど送信が速い
 const PHOTO_Q = 0.8;     // JPEG画質
 const COLORS = [
@@ -427,9 +427,9 @@ const COLORS = [
   ['最終一時保存（社内）', '#00acc1', s => false],
   ['新規登録', '#1565c0', s => false],
   ['撮影完了', '#1e963c', s => s === '撮影完了'],
-  ['完全完了', '#424242', s => s.indexOf('完全完了') === 0],
+  ['完全完了', '#616161', s => s.indexOf('完全完了') === 0],
   ['不明あり', '#795548', s => s.indexOf('不明あり') === 0],
-  ['新規・完全完了', '#d81b60', s => false],
+  ['新規・完全完了', '#ec407a', s => false],
   ['新規・不明あり', '#f8bbd0', s => false],
   ['要再調査', '#8c3cc8', s => s.indexOf('要再調査') === 0],
   ['確認不可・所在不明', '#787878', s => s.indexOf('確認不可') === 0 || s === '蓋が見当たらない'],
@@ -437,7 +437,7 @@ const COLORS = [
 const colorOf = s => (COLORS.find(c => c[2](s)) || COLORS[0])[1];
 const colOfPoint = p => (p[4] === '一時保存' && p[11] && p[11].hold) ? '#00acc1'
   : (p[5] === '新規' && p[4] !== '一時保存')
-    ? (String(p[4] || '').indexOf('完全完了') === 0 ? '#d81b60'
+    ? (String(p[4] || '').indexOf('完全完了') === 0 ? '#ec407a'
       : String(p[4] || '').indexOf('不明あり') === 0 ? '#f8bbd0' : '#1565c0')
   : colorOf(p[4]);
 const $ = id => document.getElementById(id);
@@ -2288,7 +2288,7 @@ function renderList() {
     const col = colOfPoint(p);
     const ty = svOf(p, 'type') || origOf(p, 'type');
     const tag = (p[11] && p[11].hold) ? '<span style="background:#00acc1;color:#fff;border-radius:4px;padding:1px 7px;font-size:12px;margin-left:6px">最終一時保存</span>'
-      : (p[4] === '完全完了（社内チェック済）' ? '<span style="background:#424242;color:#fff;border-radius:4px;padding:1px 7px;font-size:12px;margin-left:6px">✓ 完全完了</span>'
+      : (p[4] === '完全完了（社内チェック済）' ? '<span style="background:#616161;color:#fff;border-radius:4px;padding:1px 7px;font-size:12px;margin-left:6px">✓ 完全完了</span>'
       : (p[4] === '不明あり（社内チェック済）' ? '<span style="background:#795548;color:#fff;border-radius:4px;padding:1px 7px;font-size:12px;margin-left:6px">不明あり</span>' : ''));
     return '<div class="li" data-ms="' + p[0] + '"><span class="dot" style="background:' + col + '"></span>' +
       '<div><div class="t1">' + esc(banOf(p) || '（人孔番号なし）') + tag + '</div>' +
