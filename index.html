@@ -418,7 +418,7 @@
 <script src="config.js"></script>
 <script src="device.js?v=20261205a"></script>
 <script>
-const VERSION = '端末版 v20.28';
+const VERSION = '端末版 v20.29';
 const PHOTO_MAX = 1280;   // 写真の長辺(px)。小さいほど送信が速い
 const PHOTO_Q = 0.8;     // JPEG画質
 const COLORS = [
@@ -464,8 +464,9 @@ const base = {
 };
 base['地理院 淡色地図'].addTo(map);   // 端末版：保存できる地理院の地図を最初に
 const layer17A = L.layerGroup();   // 全役17000図形・対象エリア内（黒・参照用）：初期状態は非表示
+const layer17M = L.layerGroup();   // 全役17000図形・対象エリア内で調査マスター既存行と一致（濃いピンク・参照用）：初期状態は非表示
 const layer17B = L.layerGroup();   // 全役17000図形・その他（ブルーグレー・参照用）：初期状態は非表示
-L.control.layers(base, { '17000 対象エリア': layer17A, '17000 その他': layer17B }, { position: 'bottomright' }).addTo(map);
+L.control.layers(base, { '17000 対象エリア': layer17A, '17000 マスターと一致': layer17M, '17000 その他': layer17B }, { position: 'bottomright' }).addTo(map);
 map.on('popupopen', e => {
   const b = e.popup.getElement().querySelector('.shoot');
   if (b) b.addEventListener('click', () => openPanel(b.getAttribute('data-ms')));
@@ -548,6 +549,7 @@ function draw() {
   $('legend').innerHTML = COLORS.map(c =>
     '<div><span class="dot" style="background:' + c[1] + '"></span>' + c[0] + '　' + (counts[c[0]] || 0) + '</div>').join('') +
     (map.hasLayer(layer17A) ? '<div><span class="dot" style="background:#000000"></span>17000 対象エリア　' + (G17A !== null ? G17A.toLocaleString() : (G17 ? G17.n.toLocaleString() : '17,311')) + '</div>' : '') +
+    (map.hasLayer(layer17M) ? '<div><span class="dot" style="background:#c2185b"></span>17000 マスターと一致　' + (G17M !== null ? G17M.toLocaleString() : '0') + '</div>' : '') +
     (map.hasLayer(layer17B) ? '<div><span class="dot" style="background:#607d8b"></span>17000 その他　' + (G17B !== null ? G17B.toLocaleString() : (G17 ? G17.n.toLocaleString() : '17,311')) + '</div>' : '') +
     '<div style="font-size:11px;color:#888">撮影対応版 ' + VERSION + '</div>' +
     '<div class="who">ログイン：' + esc(DATA.me || '') + '<a href="#" onclick="doLogout();return false;">ログアウト</a></div>';
@@ -611,6 +613,7 @@ function load() {
       const kf2 = SV.find(f => f.key === 'koukei');
       if (kf2 && !kf2.hint) kf2.hint = '台帳が小型以外で蓋がφ300の場合は、受枠を除いた蓋の実直径を計測して記録してください（口径は300のまま、実直径は口径枝番で記録）';
       draw();
+      refreshG17000();
       msg('最新の状況を表示しました', 1500);
       if (first) {
         const v = savedView();
@@ -1502,7 +1505,14 @@ function chkSkip() { if (chkIdx + 1 < chkList.length) chkOpen(chkIdx + 1); else 
 // 対象エリアの定義（OSMのラインから作成したポリゴン）：北＝国道21号、東＝新荒田川（国道21号との交点から境川との合流点まで）、南＝境川（合流点から西〜南西へ）、西＝データ西端の直線で閉じる。
 // v20.28：対象エリアを北東側へ拡張（AREA17N）。現行エリアの外にあった調査マスター1,300点（加納・鶉・厚見方面の塊）の凹包に約120mの余裕を持たせたポリゴンで、マスター全5,153点がレイヤAに含まれるようにした。
 // 元データ（g17000.json）は一切変更しない。北限フィルタ（v20.26）はこの区域判定に置き換えたため廃止。
-let G17 = null, g17Built = false, G17A = null, G17B = null;
+// v20.29：対象エリア内の点のうち、調査マスターの既存行（新規登録以外）とリンクキー（mslink）が一致し座標も10m以内にある点を「17000 マスターと一致」レイヤー（濃いピンク #c2185b）に分離。表示/非表示はレイヤーコントロールで3レイヤ別々に切替。一致判定は端末が持つマスター（DATA.pts）で行うため、マスターの増減に自動で追随する。
+let G17 = null, g17Built = false, G17A = null, G17M = null, G17B = null, g17MatchKey = '';
+// 調査マスターの「既存」行（p[5]が新規登録以外）の mslink→[緯度,経度] マップと、その集合を表すキー（DATA再読込時の再振り分け判定用）
+function g17MatchSrc() {
+  const map = {};
+  if (DATA && DATA.pts) DATA.pts.forEach(p => { if (p[5] !== '新規') map[String(p[0])] = [p[2], p[3]]; });
+  return { map: map, key: Object.keys(map).sort().join(',') };
+}
 const AREA17 = [[35.38976,136.7],[35.39028,136.702],[35.39056,136.704],[35.39166,136.708],[35.3924,136.71],[35.39265,136.712],[35.39317,136.714],[35.39369,136.716],[35.39407,136.718],[35.39447,136.72],[35.39495,136.722],[35.39525,136.724],[35.39561,136.726],[35.39585,136.728],[35.3958,136.73],[35.3952,136.732],[35.39397,136.734],[35.3928,136.736],[35.39174,136.738],[35.39032,136.74],[35.38942,136.742],[35.38888,136.744],[35.38873,136.746],[35.38858,136.748],[35.38845,136.75],[35.38845,136.752],[35.38848,136.754],[35.38886,136.75839],[35.38618,136.75942],[35.38213,136.76109],[35.38176,136.76111],[35.38029,136.7601],[35.3785,136.75881],[35.37792,136.75832],[35.37664,136.75736],[35.37615,136.75693],[35.37615,136.75693],[35.37538,136.75545],[35.37437,136.75424],[35.37304,136.75297],[35.37225,136.75184],[35.37136,136.75015],[35.37099,136.74795],[35.37174,136.73984],[35.37209,136.7352],[35.37197,136.73292],[35.37043,136.7308],[35.36821,136.72818],[35.36648,136.72506],[35.36556,136.72488],[35.36356,136.72562],[35.36236,136.72617],[35.36014,136.72674],[35.35798,136.72729],[35.35591,136.72668],[35.35513,136.72664],[35.35435,136.7263],[35.35321,136.72538],[35.35291,136.72495],[35.35207,136.72316],[35.35195,136.72285],[35.35174,136.7222],[35.35122,136.72091],[35.35111,136.71944],[35.35094,136.71625],[35.35105,136.71371],[35.35125,136.71118],[35.35192,136.70841],[35.35272,136.70617],[35.35328,136.70512],[35.35463,136.70272]];
 const AREA17N = [[35.39643,136.75935],[35.40418,136.76081],[35.40585,136.76258],[35.4043,136.76795],[35.40498,136.76989],[35.40479,136.77089],[35.40255,136.773],[35.39667,136.77337],[35.39584,136.77301],[35.39258,136.76932],[35.38767,136.76989],[35.38557,136.7685],[35.37943,136.76789],[35.37735,136.7633],[35.37674,136.75877],[35.37714,136.75794],[35.37802,136.75765],[35.3804,136.75909],[35.38422,136.75927],[35.38929,136.75745]];
 function inPoly17(poly, la, lo) {
@@ -1528,25 +1538,44 @@ function loadG17000() {
 function buildG17000() {
   if (!G17 || g17Built) return;
   g17Built = true;
+  paintG17000();
+}
+function paintG17000() {
   const pts = decFlat(G17.ll);          // [緯度, 経度, 緯度, 経度, ...]（×100000 の差分を戻した値）
-  let na = 0, nb = 0;
+  const mss = []; let s = 0;            // リンクキー mslink（差分を戻した値）
+  for (let i = 0; i < G17.ms.length; i++) { s += G17.ms[i]; mss.push(s); }
+  const src = g17MatchSrc(); g17MatchKey = src.key;
+  layer17A.clearLayers(); layer17M.clearLayers(); layer17B.clearLayers();
+  let na = 0, nm = 0, nb = 0;
   for (let i = 0; i < G17.n; i++) {
     const la = pts[2 * i], lo = pts[2 * i + 1];
     // ロック：interactive:false＋pane の pointerEvents:none で、タップしても何も起きずイベントは下の調査ポイントへ抜ける
     if (inArea17(la, lo)) {
-      L.circleMarker([la, lo], { renderer: renderer17, interactive: false, radius: 2.5, color: '#000000', weight: 1, fillColor: '#000000', fillOpacity: 0.9 }).addTo(layer17A);
-      na++;
+      const mp = src.map[String(mss[i])];
+      // 一致判定：リンクキーがマスター既存行と一致し、座標もその行と10m以内（実データでは全件0.71m以内）
+      if (mp && Math.hypot((la - mp[0]) * 111320, (lo - mp[1]) * 111320 * Math.cos(la * Math.PI / 180)) <= 10) {
+        L.circleMarker([la, lo], { renderer: renderer17, interactive: false, radius: 2.5, color: '#c2185b', weight: 1, fillColor: '#c2185b', fillOpacity: 0.9 }).addTo(layer17M);
+        nm++;
+      } else {
+        L.circleMarker([la, lo], { renderer: renderer17, interactive: false, radius: 2.5, color: '#000000', weight: 1, fillColor: '#000000', fillOpacity: 0.9 }).addTo(layer17A);
+        na++;
+      }
     } else {
       L.circleMarker([la, lo], { renderer: renderer17, interactive: false, radius: 2.5, color: '#607d8b', weight: 1, fillColor: '#607d8b', fillOpacity: 0.9 }).addTo(layer17B);
       nb++;
     }
   }
-  G17A = na; G17B = nb;
-  msg('17000 対象エリア ' + na.toLocaleString() + '点／その他 ' + nb.toLocaleString() + '点', 2500);
+  G17A = na; G17M = nm; G17B = nb;
+  msg('17000 対象エリア ' + na.toLocaleString() + '点／マスターと一致 ' + nm.toLocaleString() + '点／その他 ' + nb.toLocaleString() + '点', 2500);
   if (DATA) draw();
 }
-map.on('overlayadd', e => { if (e.layer === layer17A || e.layer === layer17B) loadG17000(); });
-map.on('overlayremove', e => { if ((e.layer === layer17A || e.layer === layer17B) && DATA) draw(); });
+// DATA（マスター）の再読込で既存行の集合が変わったら、振り分けをやり直す
+function refreshG17000() {
+  if (!G17 || !g17Built) return;
+  if (g17MatchSrc().key !== g17MatchKey) paintG17000();
+}
+map.on('overlayadd', e => { if (e.layer === layer17A || e.layer === layer17M || e.layer === layer17B) loadG17000(); });
+map.on('overlayremove', e => { if ((e.layer === layer17A || e.layer === layer17M || e.layer === layer17B) && DATA) draw(); });
 
 let ROADS = null;
 function decFlat(a) {
