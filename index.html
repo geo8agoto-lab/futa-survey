@@ -154,6 +154,7 @@
   .shots2 img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 6px; background: #eee; }
   .okbtn { display: none; width: 100%; margin-top: 12px; padding: 16px; font-size: 19px; border: 0; border-radius: 10px; background: #2e7d32; color: #fff; }
   .skip { display: block; text-align: center; margin-top: 22px; font-size: 14px; color: #8a4b00; text-decoration: underline; }
+  .notgt { display: block; width: 100%; box-sizing: border-box; margin-top: 20px; padding: 15px; font-size: 17px; font-weight: 700; border: 2px solid #37474f; border-radius: 10px; background: #eceff1; color: #37474f; cursor: pointer; }
   label.t { display: block; font-weight: bold; margin: 14px 0 6px; }
   select, input[type=text], input[type=number], input[type=password], textarea { width: 100%; box-sizing: border-box; padding: 11px; font-size: 16px;
            border: 1px solid #999; border-radius: 6px; background: #fff; }
@@ -359,12 +360,15 @@
       <label class="cam">📷 <span>蓋アップを撮影する</span><input type="file" accept="image/*" capture="environment" onclick="saveDraft()" onchange="pick(this,'futa')"></label>
       <label class="gal">アルバムから選ぶ<input type="file" accept="image/*" onclick="saveDraft()" onchange="pick(this,'futa')"></label>
       <img class="prev" id="iFuta">
+      <button type="button" class="notgt" onclick="startNoTarget()">🚫 対象なし（蓋が無い・見つからない）</button>
+      <div class="hint" style="margin-top:6px">対象なしを選ぶと、蓋アップは撮らず、蓋があるはずの場所の<b>全景写真</b>だけ撮って登録できます</div>
       <a class="skip" href="#" onclick="skipPhotos();return false;">撮影できない（駐車車両・蓋が見当たらない など）</a>
     </div>
 
     <!-- ② 全景 -->
     <div class="step" id="st1">
       <h3>② 全景</h3>
+      <div class="hint" id="st1Note" style="display:none;color:#37474f;font-weight:bold">対象なし：蓋があるはずの場所の全景を撮影してください（蓋アップは不要です）</div>
       <div class="hint">スマホ・iPadを<b>横向き</b>にして、周囲が分かる位置から蓋を入れて撮影</div>
       <label class="cam">📷 <span>全景を撮影する</span><input type="file" accept="image/*" capture="environment" onclick="saveDraft()" onchange="pick(this,'fukei')"></label>
       <label class="gal">アルバムから選ぶ<input type="file" accept="image/*" onclick="saveDraft()" onchange="pick(this,'fukei')"></label>
@@ -401,6 +405,7 @@
           <option>要再調査（撮影あり）</option>
           <option>確認不可（駐車車両等）</option>
           <option>蓋が見当たらない</option>
+          <option>対象なし</option>
           <option>完全完了（社内チェック済）</option>
           <option>不明あり（社内チェック済）</option>
         </select>
@@ -443,7 +448,7 @@
 <script src="config.js"></script>
 <script src="device.js?v=20261205a"></script>
 <script>
-const VERSION = '端末版 v20.35';
+const VERSION = '端末版 v20.36';
 const PHOTO_MAX = 1280;   // 写真の長辺(px)。小さいほど送信が速い
 const PHOTO_Q = 0.8;     // JPEG画質
 const COLORS = [
@@ -457,6 +462,7 @@ const COLORS = [
   ['新規・完全完了', '#f5a8c8', s => false],
   ['新規・不明あり', '#f8bbd0', s => false],
   ['要再調査', '#8c3cc8', s => s.indexOf('要再調査') === 0],
+  ['対象なし', '#37474f', s => s === '対象なし'],
   ['確認不可・所在不明', '#787878', s => s.indexOf('確認不可') === 0 || s === '蓋が見当たらない'],
 ];
 const colorOf = s => (COLORS.find(c => c[2](s)) || COLORS[0])[1];
@@ -717,7 +723,7 @@ function locate() {
 }
 
 // ---------- 入力ウィザード ----------
-let cur = null, step = 0, shots = { fukei: null, futa: null }, shotNew = { fukei: false, futa: false }, noPhoto = false, newPos = null, fromDraft = false, draftOrig = '';
+let cur = null, step = 0, shots = { fukei: null, futa: null }, shotNew = { fukei: false, futa: false }, noPhoto = false, noTarget = false, newPos = null, fromDraft = false, draftOrig = '';
 const store = {
   get(k) { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } },
   set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} },
@@ -876,6 +882,7 @@ function dispSv(f, v) {
 }
 function missingReq() {
   if ($('pStatus').value === '') return [];           // 未調査のまま（内業で項目・位置だけ）は警告しない
+  if ($('pStatus').value === '対象なし') return [];   // 対象なしは調査項目・蓋アップ写真を必須にしない（全景写真で記録する）
   const v = svRead(), out = [];
   const w = $('pChosain').value;
   if (!w || w === '__new') out.push('調査者');
@@ -993,7 +1000,7 @@ function workerChange() {
 function openPanel(ms, dr, opt) {
   opt = opt || {};
   cur = (typeof ms === 'object') ? ms : markers[ms].p;
-  shots = { fukei: null, futa: null }; shotNew = { fukei: false, futa: false }; noPhoto = false; newPos = null;
+  shots = { fukei: null, futa: null }; shotNew = { fukei: false, futa: false }; noPhoto = false; noTarget = false; newPos = null;
   $('pBan').textContent = isNewPt() ? (cur[0] === 'NEW' ? '新規登録' : '新規登録 ' + (banOf(cur) || '')) : (banOf(cur) || '（人孔番号なし）');
   $('pSub').textContent = cur[0] === 'NEW' ? 'リンクキー（mslink）は登録時に自動で採番' : 'リンクキー ' + cur[0] + '　現在：' + (cur[4] || '未調査');
   if (cur[11] && cur[11].hold) { $('pHold').style.display = 'block'; $('pHold').innerHTML = '<b style="color:#00838f">最終一時保存（社内）</b>　備考：' + esc(cur[11].memo || '（なし）') + '<br>未入力：' + esc(((cur[11].missing || []).join('、')) || 'なし'); }
@@ -1015,6 +1022,7 @@ function openPanel(ms, dr, opt) {
   if (server) { dr = cur[11]; }
   if (dr) {
     noPhoto = !!dr.noPhoto;
+    noTarget = !!dr.noTarget;
     if (dr.status) $('pStatus').value = dr.status;
     if (dr.memo) $('pMemo').value = dr.memo;
     if (dr.sv) svApply(dr.sv);
@@ -1025,6 +1033,7 @@ function openPanel(ms, dr, opt) {
   }
   draftOrig = (dr && dr.origStatus) || '';
   if (draftOrig) $('pSub').textContent += '　（一時保存前：' + draftOrig + '）';
+  if ($('pStatus').value === '対象なし') noTarget = true;   // 対象なしで登録済み・下書きの点は対象なしモードで開く
   prefillLedger();                        // 未入力の項目は台帳の値から
   wizF = {}; wizC = {};
   if (!ROADS) loadRoads();
@@ -1083,13 +1092,15 @@ function go(s) {
   step = s;
   for (let i = 0; i < 4; i++) {
     $('st' + i).classList.toggle('on', i === s);
-    $('steps').children[i].className = i === s ? 'on' : (i < s && !(noPhoto && i < 2) ? 'ok' : '');
+    const skipped = i === 0 ? (noPhoto || noTarget) : (i === 1 ? noPhoto : false);   // 対象なしは①蓋アップだけ飛ばす
+    $('steps').children[i].className = i === s ? 'on' : (i < s && !skipped ? 'ok' : '');
   }
+  $('st1Note').style.display = noTarget ? 'block' : 'none';
   $('bBack').textContent = s === 0 ? '中止' : '戻る';
   $('bTemp').style.display = s === 3 ? 'none' : '';
   const nb = $('bNext');
   nb.disabled = false;
-  if (s === 0) { nb.textContent = '次へ（全景）'; nb.disabled = !shots.futa; }
+  if (s === 0) { nb.textContent = '次へ（全景）'; nb.disabled = !shots.futa && !noTarget; }
   if (s === 1) { nb.textContent = 'OK（調査項目へ）'; nb.disabled = !shots.fukei; $('okPhotos').style.display = shots.fukei ? 'block' : 'none'; }
   if (s === 2) { nb.textContent = '確認へ'; }
   if (s === 3) { nb.textContent = '登録'; fillConfirm(); }
@@ -1098,7 +1109,7 @@ function go(s) {
 }
 
 function next() {
-  if (step === 2) {
+  if (step === 2 && !noTarget) {   // 対象なしは必須項目（口径枝番など）で止めない
     const hm = hardMissing();
     if (hm.length) { svChange(); alert(hm.join('、') + ' を選んでください（口径 02：300 のときは 300 か 360 を必ず選びます）'); return; }
   }
@@ -1127,6 +1138,15 @@ function skipPhotos() {
   if ($('pStatus').value === '撮影完了') $('pStatus').value = '確認不可（駐車車両等）';
   document.querySelector('details.more').open = true;
   go(2);
+}
+
+// 対象なし：蓋が無い・見つからないとき、最初に選んで全景写真だけ撮って登録する
+function startNoTarget() {
+  noTarget = true;
+  $('pStatus').value = '対象なし';
+  svChange();
+  msg('対象なし：蓋があるはずの場所の全景を撮影してください', 2500);
+  go(1);
 }
 
 // JPEG先頭から EXIF Orientation（1〜8）と元の画素サイズ（SOF）を読む。読めなければ {o:1,rw:0,rh:0}
@@ -1231,6 +1251,10 @@ async function pick(input, key) {
     const r = await toLandscape(input.files[0]);
     showShot(key, r.data.split(',')[1], true);
     noPhoto = false;
+    if (key === 'futa' && noTarget) {   // 蓋アップが撮れたら対象なしを取り消す（通常の流れに戻る）
+      noTarget = false;
+      if ($('pStatus').value === '対象なし') $('pStatus').value = '撮影完了';
+    }
     input.value = '';
     msg((key === 'fukei' ? '全景OK → 確認して「OK」' : '蓋アップOK → 次は全景') + (r.cropped ? '（縦向きだったので横長に切り出しました）' : ''), 1800);
     setTimeout(() => go(1), 600);
@@ -1290,7 +1314,7 @@ function send() {
 
 // ---- 一時保存（サーバーに保存。あとで続きから入力できる）----
 function draftObj() {
-  return { step: step, noPhoto: noPhoto, status: $('pStatus').value, memo: $('pMemo').value, sv: svRead(), newPos: newPos,
+  return { step: step, noPhoto: noPhoto, noTarget: noTarget, status: $('pStatus').value, memo: $('pMemo').value, sv: svRead(), newPos: newPos,
     chosain: $('pChosain').value === '__new' ? '' : $('pChosain').value };
 }
 function tempSave() {
@@ -1562,6 +1586,7 @@ function chkSkip() { if (chkIdx + 1 < chkList.length) chkOpen(chkIdx + 1); else 
 // v20.33：対象エリアの黒い点を国道21号ラインで南北に分割。南側＝「17000 対象エリア」（黒・従来どおりタップ登録の対象）、北側＝「17000 予備（北側）」（深い青緑 #00695c・ロック・タップ登録の対象にしない）。北側は当面作業せず予備として置き、下側の進捗次第で判断する。凡例の対象エリア行は「南 X／北含む合計 Y」の両方を表示し、北を含む合計も分かるようにする。境界（R21LINE）は前回分析（北側＝マスター既存872・新規58・黒466）と一致する定義。
 // v20.34：北側のマスター点も予備として別枠化。調査ポイントのうち国道21号より北の点は専用レイヤー「調査ポイント（予備・北側）」（レイヤーコントロールで独立・初期表示あり）に分け、凡例の状況別件数（未調査・完全完了など）には北側分を含めない。凡例の下部に「予備（北側）」の枠を常時表示し、北側の内訳（調査ポイント：既存／新規／うち完全完了、17000黒い点）を予備として読めるようにする。北側の完了分は完了数に数えない。
 // v20.35：北側の調査ポイントは、完全完了・新規＋完全完了も含めて本体の区分色に混ぜず、地図上も状況によらず予備色（深い青緑 #00695c）で統一表示する。状況の内訳（うち完全完了の数）は凡例の予備枠の中だけで示す。
+// v20.36：「対象なし」を追加。①蓋アップの画面で最初に「対象なし（蓋が無い・見つからない）」を選べるようにし、選ぶと蓋アップを飛ばして②全景の撮影へ進む（全景写真で場所を記録する）。調査項目・必須チェックは対象なしでは止めず、そのまま確認・登録できる。調査状況は「対象なし」としてそのまま保存され（サーバーは状況を文字列のまま保存するため変更なし）、地図では専用色（濃いスレート #37474f）・凡例にも「対象なし」の行を追加。新規点の対象なしは従来どおり新規登録の青で表示される（colOfPoint の新規分岐は不変）。下書き・一時保存にも noTarget を保存し、続きから再開できる。
 let G17 = null, g17Built = false, G17A = null, G17R = null, G17M = null, G17B = null, g17MatchKey = '';
 let G17PTS = [];   // 17000全点の {ms, ban, la, lo, area:'A'|'R'|'M'|'B'}（置き換え・取り込み登録のタップ判定用。タップ対象は 'A' のみ）
 // 調査マスターの「既存」行（p[5]が新規登録以外）の mslink→[緯度,経度] マップと、その集合を表すキー（DATA再読込時の再振り分け判定用）
