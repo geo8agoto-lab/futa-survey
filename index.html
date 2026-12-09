@@ -16,6 +16,8 @@
   .bar { position: absolute; top: 10px; left: 50px; right: 10px; z-index: 1000; display: flex; gap: 6px; }
   .bar input { flex: 1; min-width: 0; padding: 10px; font-size: 16px; border: 1px solid #999; border-radius: 6px; }
   .bar button { padding: 10px 12px; font-size: 15px; border: 0; border-radius: 6px; background: #1f4e78; color: #fff; }
+  /* v20.42：社内向けボタン（チェック／最終チェック／パターン確認／納品）は端末版では表示しない（現場では使わないため）。機能・パネル自体は残してある */
+  .bar button.office { display: none; }
   .legend { position: absolute; bottom: 20px; left: 10px; z-index: 1000; background: rgba(255,255,255,.92);
             padding: 6px 8px; border-radius: 6px; font-size: 11px; line-height: 1.5; box-shadow: 0 1px 4px rgba(0,0,0,.3);
             max-width: 82vw; max-height: 64vh; overflow-y: auto; }
@@ -231,10 +233,10 @@
   <input id="q" placeholder="人孔番号 または mslink" enterkeyhint="search">
   <button onclick="search()">検索</button>
   <button onclick="openList()">リスト</button>
-  <button onclick="openChk()" style="background:#0f766e">✓チェック</button>
-  <button onclick="openChkF()" style="background:#00838f">最終チェック</button>
-  <button onclick="openChkP()" style="background:#6a1b9a">パターン確認</button>
-  <button onclick="openDl()" style="background:#5e35b1">納品</button>
+  <button class="office" onclick="openChk()" style="background:#0f766e">✓チェック</button>
+  <button class="office" onclick="openChkF()" style="background:#00838f">最終チェック</button>
+  <button class="office" onclick="openChkP()" style="background:#6a1b9a">パターン確認</button>
+  <button class="office" onclick="openDl()" style="background:#5e35b1">納品</button>
   <button id="bNew" onclick="startNew()" style="background:#1565c0">＋新規</button>
   <button onclick="locate()">現在地</button>
   <button onclick="load()">更新</button>
@@ -451,9 +453,9 @@
 </div>
 
 <script src="config.js"></script>
-<script src="device.js?v=20261210a"></script>
+<script src="device.js?v=20261210b"></script>
 <script>
-const VERSION = '端末版 v20.41';
+const VERSION = '端末版 v20.42';
 const PHOTO_MAX = 1280;   // 写真の長辺(px)。小さいほど送信が速い
 const PHOTO_Q = 0.8;     // JPEG画質
 const COLORS = [
@@ -1624,6 +1626,7 @@ function chkSkip() { if (chkIdx + 1 < chkList.length) chkOpen(chkIdx + 1); else 
 // v20.39：初期表示を変更（後藤さん指示）。開いた直後は調査ポイント（本体・南側／予備・北側）は非表示にし、「17000 対象エリア」（南側の黒い点）を表示した状態にする。調査ポイントはレイヤーコントロールから表示できるよう、本体レイヤーもコントロールの切り替え対象に追加した。他の17000系（予備・マスターと一致・その他）は従来どおり初期OFF。レイヤ構成・色・件数・ロックは不変で、初期表示の組み合わせだけの変更。
 // v20.40：初期表示を訂正（後藤さん指示「初期値は調査ポイントと対象エリア」）。開いた直後は調査ポイント（本体・南側）と「17000 対象エリア」の両方を表示した状態にする。調査ポイント（予備・北側）と他の17000系（予備・マスターと一致・その他）は従来どおり初期OFF。初期表示の組み合わせだけの訂正で、レイヤ構成・色・件数・ロックは不変。
 // v20.41：凡例の表示整理（後藤さん指示「スマホで凡例が画面いっぱいになる」）。フォント・丸マーカー・余白を小型化し、項目を「現場調査」（状況色・17000系・予備（北側）枠）と「社内」（最終一時保存（社内）・要再調査＝社内チェックで生じる状態）の2グループに分けてグループごとに折りたたみ可能にした。初期状態は現場調査だけ開き、社内は閉じる。凡例全体の開閉ヘッダーも追加。開閉状態は再描画でも保持する。色・件数・レイヤ構成の仕様は不変で、表示の整理のみ。
+// v20.42：画面まわりの整理（後藤さん指示）。①上部バーの社内向けボタン（✓チェック／最終チェック／パターン確認／納品）は端末版では表示しない（class="office"＋CSSで非表示。機能とパネルは残してある）。バーに残るのは検索・リスト・＋新規・現在地・更新。②端末版パネル（device.js の #dvBox）を右下から右上（上部バーの下）へ移し、右下のレイヤー選択コントロールと重ならないようにした（device.js ?v=20261210b）。
 let G17 = null, g17Built = false, G17A = null, G17R = null, G17M = null, G17B = null, g17MatchKey = '';
 let G17PTS = [];   // 17000全点の {ms, ban, la, lo, area:'A'|'R'|'M'|'B'}（置き換え・取り込み登録のタップ判定用。タップ対象は 'A' のみ）
 // 調査マスターの「既存」行（p[5]が新規登録以外）の mslink→[緯度,経度] マップと、その集合を表すキー（DATA再読込時の再振り分け判定用）
