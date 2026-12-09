@@ -418,7 +418,7 @@
 <script src="config.js"></script>
 <script src="device.js?v=20261205a"></script>
 <script>
-const VERSION = '端末版 v20.16';
+const VERSION = '端末版 v20.17';
 const PHOTO_MAX = 1280;   // 写真の長辺(px)。小さいほど送信が速い
 const PHOTO_Q = 0.8;     // JPEG画質
 const COLORS = [
@@ -429,12 +429,17 @@ const COLORS = [
   ['撮影完了', '#1e963c', s => s === '撮影完了'],
   ['完全完了', '#bdbdbd', s => s.indexOf('完全完了') === 0],
   ['不明あり', '#795548', s => s.indexOf('不明あり') === 0],
+  ['新規・完全完了', '#b39ddb', s => false],
+  ['新規・不明あり', '#f8bbd0', s => false],
   ['要再調査', '#8c3cc8', s => s.indexOf('要再調査') === 0],
   ['確認不可・所在不明', '#787878', s => s.indexOf('確認不可') === 0 || s === '蓋が見当たらない'],
 ];
 const colorOf = s => (COLORS.find(c => c[2](s)) || COLORS[0])[1];
 const colOfPoint = p => (p[4] === '一時保存' && p[11] && p[11].hold) ? '#00acc1'
-  : (p[5] === '新規' && p[4] !== '一時保存') ? '#1565c0' : colorOf(p[4]);
+  : (p[5] === '新規' && p[4] !== '一時保存')
+    ? (String(p[4] || '').indexOf('完全完了') === 0 ? '#b39ddb'
+      : String(p[4] || '').indexOf('不明あり') === 0 ? '#f8bbd0' : '#1565c0')
+  : colorOf(p[4]);
 const $ = id => document.getElementById(id);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
