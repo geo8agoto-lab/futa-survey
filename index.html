@@ -454,9 +454,9 @@
 </div>
 
 <script src="config.js"></script>
-<script src="device.js?v=20261210b"></script>
+<script src="device.js?v=20261210c"></script>
 <script>
-const VERSION = '端末版 v20.43';
+const VERSION = '端末版 v20.44';
 const PHOTO_MAX = 1280;   // 写真の長辺(px)。小さいほど送信が速い
 const PHOTO_Q = 0.8;     // JPEG画質
 const COLORS = [
@@ -604,7 +604,7 @@ function draw() {
     const north = northOfR21(p[2], p[3]);   // 国道21号より北は予備（北側）として別レイヤー・別枠で扱う
     // 北側は完全完了も含めて本体の区分色に混ぜず、状況によらず予備色（深い青緑）で統一する。状況の内訳は凡例の予備枠でのみ示す
     const col = north ? '#00695c' : colOfPoint(p);
-    const m = L.circleMarker([curLat(p), curLon(p)], { renderer, radius: 7.5, color: '#fff', weight: 1, fillColor: col, fillOpacity: 0.95 });
+    const m = L.circleMarker([curLat(p), curLon(p)], { renderer, radius: 6, color: '#fff', weight: 1, fillColor: col, fillOpacity: 0.95 });
     m.on('click', () => { if (moveMode || newMode || replMode) return; m.bindPopup(popupHtml(p)).openPopup(); });   // 位置指定中・置き換え中は吹き出しを出さない
     m.addTo(north ? layerN : layer);
     markers[p[0]] = { m, p };
@@ -1629,6 +1629,7 @@ function chkSkip() { if (chkIdx + 1 < chkList.length) chkOpen(chkIdx + 1); else 
 // v20.41：凡例の表示整理（後藤さん指示「スマホで凡例が画面いっぱいになる」）。フォント・丸マーカー・余白を小型化し、項目を「現場調査」（状況色・17000系・予備（北側）枠）と「社内」（最終一時保存（社内）・要再調査＝社内チェックで生じる状態）の2グループに分けてグループごとに折りたたみ可能にした。初期状態は現場調査だけ開き、社内は閉じる。凡例全体の開閉ヘッダーも追加。開閉状態は再描画でも保持する。色・件数・レイヤ構成の仕様は不変で、表示の整理のみ。
 // v20.42：画面まわりの整理（後藤さん指示）。①上部バーの社内向けボタン（✓チェック／最終チェック／パターン確認／納品）は端末版では表示しない（class="office"＋CSSで非表示。機能とパネルは残してある）。バーに残るのは検索・リスト・＋新規・現在地・更新。②端末版パネル（device.js の #dvBox）を右下から右上（上部バーの下）へ移し、右下のレイヤー選択コントロールと重ならないようにした（device.js ?v=20261210b）。
 // v20.43：社内向けボタンの表示条件を変更（後藤さん補足「社内ではいります」）。一律非表示ではなく、幅700px未満（スマホ＝現場）でのみ隠し、幅700px以上（タブレット・PC＝社内）では表示する条件付き表示にした（基本ルール display:none＋@media (min-width:700px) で display:block）。対象は class="office" の4ボタンのみで、機能・パネルは不変。
+// v20.44：丸の大きさと端末版パネルの調整（後藤さん指示「表示をもう少し小さく。17000対象の黒だけもう一回り大きく。タップがしづらい」「表示ボックスももう一回り小さく」）。調査ポイントの丸は半径7.5→6に縮小し、シンボル優先の当たり範囲も14px→12pxに追随。「17000 対象エリア」の黒い点だけ半径2.5→4に拡大し、取り込み登録の探索範囲も26px→30px（置き換え時と同じ）に広げてタップしやすくした。他の17000系（マスターと一致／予備（北側）／その他）は半径2.5のまま。端末版パネル（device.js #dvBox）はフォント・余白・ボタンを一回り小さくした（device.js ?v=20261210c）。色・レイヤ構成・件数・初期表示は不変。
 let G17 = null, g17Built = false, G17A = null, G17R = null, G17M = null, G17B = null, g17MatchKey = '';
 let G17PTS = [];   // 17000全点の {ms, ban, la, lo, area:'A'|'R'|'M'|'B'}（置き換え・取り込み登録のタップ判定用。タップ対象は 'A' のみ）
 // 調査マスターの「既存」行（p[5]が新規登録以外）の mslink→[緯度,経度] マップと、その集合を表すキー（DATA再読込時の再振り分け判定用）
@@ -1703,7 +1704,7 @@ function paintG17000() {
         G17PTS.push({ ms: mss[i], ban: (G17.b || [])[i] || '', la: la, lo: lo, area: 'R' });
         nr++;
       } else {
-        L.circleMarker([la, lo], { renderer: renderer17Top, interactive: false, radius: 2.5, color: '#000000', weight: 1, fillColor: '#000000', fillOpacity: 0.9 }).addTo(layer17A);
+        L.circleMarker([la, lo], { renderer: renderer17Top, interactive: false, radius: 4, color: '#000000', weight: 1, fillColor: '#000000', fillOpacity: 0.9 }).addTo(layer17A);
         G17PTS.push({ ms: mss[i], ban: (G17.b || [])[i] || '', la: la, lo: lo, area: 'A' });
         na++;
       }
@@ -1867,11 +1868,11 @@ map.on('click', e => {
   if (replMode) { replPick(e.latlng); return; }
   if (newMode || moveMode || cur || adopting) return;
   if (!map.hasLayer(layer17A) || !G17PTS.length) return;
-  const hit = nearest17A(e.latlng, 26);
+  const hit = nearest17A(e.latlng, 30);
   if (!hit) return;
   // 調査シンボルを直接タップしたときだけ、そちらの吹き出しを優先する。
   // 優先するのは「タップ位置からシンボルまでの距離が黒い点までの距離以下」で、かつシンボルの当たり範囲
-  // （半径7.5px＋キャンバスの許容6pxほど＝14px）の中のときだけ。それ以外は黒い点の取り込み登録に進む。
+  // （半径6px＋キャンバスの許容6pxほど＝12px）の中のときだけ。それ以外は黒い点の取り込み登録に進む。
   // （v20.36までは26px以内に調査シンボルがあるだけで無言で打ち切っていたため、黒い点の真上をタップしても
   //   ズーム17で約半数・16で約9割が打ち切られ、既存点の近くにある黒い点の多くが選択できなかった。実データで検証）
   const cp = map.latLngToContainerPoint(e.latlng);
@@ -1879,7 +1880,7 @@ map.on('click', e => {
   if (DATA && DATA.pts) {
     for (const p of DATA.pts) {
       const d = cp.distanceTo(map.latLngToContainerPoint([curLat(p), curLon(p)]));
-      if (d <= 14 && d <= dHit) return;
+      if (d <= 12 && d <= dHit) return;
     }
   }
   map.closePopup();   // シンボルのクリックが先に発火して吹き出しが開いている場合があるため、確認の前に閉じる
