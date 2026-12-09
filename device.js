@@ -258,6 +258,44 @@
       }
       return out;
     },
+
+    // 黒い点（17000台帳）をマスターに登録する：正式な行を作るのはサーバー側なので、電波のあるときに直接呼ぶ
+    async adoptLedgerPoint(d) {
+      await S.ready;
+      const r = await api('adoptLedgerPoint', [d]);
+      if (r && r.pt && S.data) {   // 端末のデータにも入れておく（次に開いたときも残るように）
+        const np = r.pt; np[0] = String(np[0]);
+        const i = S.data.pts.findIndex(q => String(q[0]) === String(np[0]));
+        if (i >= 0) S.data.pts[i] = np; else S.data.pts.push(np);
+        await saveAll();
+      }
+      return r;
+    },
+
+    // 新規登録を黒い点（17000台帳）へ置き換える：移行そのものはサーバー側で行うので、電波のあるときに直接呼ぶ
+    // （端末にだけある新規登録や、まだ送っていない変更があるときは、先に「ドライブに更新」してもらう）
+    async replaceWithLedger(d) {
+      await S.ready;
+      if (!S.data) throw new Error('端末に人孔データがありません');
+      let ms = String((d && d.newMs) || '');
+      if (S.tmap[ms]) ms = S.tmap[ms];
+      if (/^仮/.test(ms)) throw new Error('この新規登録はまだドライブに送られていません。先に「ドライブに更新」を押してから置き換えてください');
+      const pending = S.queue.some(o => {
+        if (o.fn === 'saveSurvey') return String((o.d && o.d.mslink) || '') === ms || String(o.tmp || '') === ms;
+        if (o.fn === 'resetSurvey' || o.fn === 'deletePoint') return String(o.ms) === ms;
+        return false;
+      });
+      if (pending) throw new Error('この新規登録には、まだドライブに送っていない変更があります。先に「ドライブに更新」を押してから置き換えてください');
+      const r = await api('replaceWithLedger', [Object.assign({}, d, { newMs: ms })]);
+      if (r && r.pt) {   // 端末のデータも合わせる（置き換え元の新規登録を消し、正式な行を入れる）
+        const np = r.pt; np[0] = String(np[0]);
+        S.data.pts = S.data.pts.filter(q => String(q[0]) !== ms);
+        const i = S.data.pts.findIndex(q => String(q[0]) === String(np[0]));
+        if (i >= 0) S.data.pts[i] = np; else S.data.pts.push(np);
+        await saveAll();
+      }
+      return r;
+    },
   };
 
   function runner() {
