@@ -418,7 +418,7 @@
 <script src="config.js"></script>
 <script src="device.js?v=20261205a"></script>
 <script>
-const VERSION = '端末版 v20.23';
+const VERSION = '端末版 v20.24';
 const PHOTO_MAX = 1280;   // 写真の長辺(px)。小さいほど送信が速い
 const PHOTO_Q = 0.8;     // JPEG画質
 const COLORS = [
@@ -541,7 +541,7 @@ function draw() {
   });
   $('legend').innerHTML = COLORS.map(c =>
     '<div><span class="dot" style="background:' + c[1] + '"></span>' + c[0] + '　' + (counts[c[0]] || 0) + '</div>').join('') +
-    (map.hasLayer(layer17000) ? '<div><span class="dot" style="background:#b0bec5"></span>全役17000図形　' + (G17 ? G17.n.toLocaleString() : '17,311') + '</div>' : '') +
+    (map.hasLayer(layer17000) ? '<div><span class="dot" style="background:#000000"></span>全役17000図形　' + (G17 ? G17.n.toLocaleString() : '17,311') + '</div>' : '') +
     '<div style="font-size:11px;color:#888">撮影対応版 ' + VERSION + '</div>' +
     '<div class="who">ログイン：' + esc(DATA.me || '') + '<a href="#" onclick="doLogout();return false;">ログアウト</a></div>';
 }
@@ -1510,7 +1510,7 @@ function buildG17000() {
   let ms = 0;
   for (let i = 0; i < G17.n; i++) {
     ms += G17.ms[i];
-    const m = L.circleMarker([pts[2 * i], pts[2 * i + 1]], { renderer, radius: 2.5, color: '#37474f', weight: 1, fillColor: '#b0bec5', fillOpacity: 0.9 });
+    const m = L.circleMarker([pts[2 * i], pts[2 * i + 1]], { renderer, radius: 2.5, color: '#000000', weight: 1, fillColor: '#000000', fillOpacity: 0.9 });
     m.bindPopup('<div class="pop"><b>' + esc(G17.b[i] || '（人孔番号なし）') + '</b>　<span style="color:#666">リンクキー ' + ms + '</span><br>全役17000図形（台帳データ・参照用）</div>');
     m.addTo(layer17000);
   }
