@@ -503,7 +503,8 @@
   function addUi() {
     const css = document.createElement('style');
     css.textContent =
-      '#dvBox{position:absolute;bottom:80px;right:10px;max-width:46vw;z-index:1000;background:rgba(255,255,255,.95);padding:8px 10px;border-radius:8px;' +
+      // v20261210b：パネルを右下から右上（上部バーの下）へ移動。右下のレイヤー選択コントロールと重ならないようにするため
+      '#dvBox{position:absolute;top:64px;right:10px;max-width:46vw;z-index:1000;background:rgba(255,255,255,.95);padding:8px 10px;border-radius:8px;' +
       'box-shadow:0 1px 4px rgba(0,0,0,.3);font-size:13px;text-align:right;line-height:1.5}' +
       '#dvBox button{display:block;width:100%;margin-top:6px;padding:9px 10px;border:0;border-radius:6px;font-size:14px}' +
       '#dvSync{background:#e65100;color:#fff;font-weight:bold}#dvTiles{background:#eceff1;color:#1f4e78}' +
