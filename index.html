@@ -59,6 +59,8 @@
                 border: 1px solid #e57373; border-radius: 6px; font-size: 14px; }
   .pop .attr { display: block; width: 100%; margin-top: 6px; padding: 10px; background: #fff; color: #1f4e78;
                border: 1px solid #1f4e78; border-radius: 6px; font-size: 15px; }
+  .pop .repl { display: block; width: 100%; margin-top: 6px; padding: 10px; background: #000; color: #fff;
+               border: 1px solid #000; border-radius: 6px; font-size: 15px; }
   #login { position: fixed; inset: 0; z-index: 5000; background: #eef3f8; display: none; align-items: center; justify-content: center; }
   #login.open { display: flex; }
   .lbox { background: #fff; padding: 24px; border-radius: 14px; width: min(360px, 88vw); box-shadow: 0 4px 20px rgba(0,0,0,.15); }
@@ -74,6 +76,16 @@
   #fPos.chg .posinfo { color: #6a1b9a; font-weight: bold; }
   #newBanner button { margin-left: 8px; padding: 6px 10px; border: 0; border-radius: 6px; }
   body.newmode #map { cursor: crosshair; }
+  #replBanner { display: none; position: fixed; top: 70px; left: 50%; transform: translateX(-50%); z-index: 1500;
+               background: #000; color: #fff; padding: 10px 14px; border-radius: 8px; font-size: 15px; box-shadow: 0 2px 8px rgba(0,0,0,.3); }
+  #replBanner button { margin-left: 8px; padding: 6px 10px; border: 0; border-radius: 6px; }
+  body.replmode #map { cursor: crosshair; }
+  #repl { position: fixed; left: 0; right: 0; bottom: 0; max-height: 82vh; z-index: 2200; background: #fff; display: none;
+          flex-direction: column; border-radius: 14px 14px 0 0; box-shadow: 0 -4px 16px rgba(0,0,0,.25); padding: 12px 14px 20px; }
+  #repl.open { display: flex; }
+  #replBody { overflow-y: auto; min-height: 0; }
+  #replBody table.ledger td.src { color: #1565c0; }
+  #replBody .rphoto { width: 48%; border-radius: 8px; background: #eee; vertical-align: top; }
   #list { position: fixed; left: 0; right: 0; bottom: 0; height: 60vh; z-index: 1800; background: #fff; display: none;
           flex-direction: column; border-radius: 14px 14px 0 0; box-shadow: 0 -4px 16px rgba(0,0,0,.25); }
   #list.open { display: flex; }
@@ -237,6 +249,7 @@
 </div>
 <div id="moveBanner">🗺 移動先の位置を地図でタップしてください　<button onclick="cancelMove()">やめる</button></div>
 <div id="newBanner">📍 新規登録：地図上のマンホールの位置をタップしてください　<button onclick="cancelNew()">やめる</button></div>
+<div id="replBanner">🔁 置き換え：置き換え先の黒い点（17000台帳）をタップしてください　<button onclick="cancelReplace()">やめる</button></div>
 
 <div id="list">
   <div class="lhead">
@@ -314,6 +327,18 @@
   <div id="dlCounts" style="font-size:15px;line-height:2;margin:10px 0"></div>
   <button type="button" onclick="dlShape()" style="width:100%;padding:13px;border:none;border-radius:8px;background:#5e35b1;color:#fff;font-size:15px;font-weight:700">図形を書き出す（シェープファイル・レイヤー別ZIP）</button>
   <button type="button" onclick="dlExcel()" style="width:100%;padding:13px;border:none;border-radius:8px;background:#2e7d32;color:#fff;font-size:15px;font-weight:700;margin-top:10px">Excelで書き出す</button>
+</div>
+
+<div id="repl">
+  <div style="display:flex;align-items:center;justify-content:space-between">
+    <b style="font-size:18px">🔁 黒い点（17000台帳）へ置き換え</b><button class="lclose" onclick="closeRepl()">×</button>
+  </div>
+  <div style="font-size:13px;color:#666;margin-top:4px">新規登録の調査内容と写真を、黒い点の行へ移します。確認して「置き換えOK」を押すと、新規登録は削除されます（内容は控えに残ります）。</div>
+  <div id="replBody"></div>
+  <div style="display:flex;gap:8px;margin-top:12px">
+    <button type="button" id="replOk" style="flex:1;padding:14px;border:none;border-radius:8px;background:#000;color:#fff;font-size:16px;font-weight:700" onclick="doReplace()">置き換えOK</button>
+    <button type="button" style="flex:1;padding:14px;border:none;border-radius:8px;background:#888;color:#fff;font-size:16px" onclick="closeRepl()">やめる</button>
+  </div>
 </div>
 
 <div id="panel">
@@ -418,7 +443,7 @@
 <script src="config.js"></script>
 <script src="device.js?v=20261205a"></script>
 <script>
-const VERSION = '端末版 v20.31';
+const VERSION = '端末版 v20.32';
 const PHOTO_MAX = 1280;   // 写真の長辺(px)。小さいほど送信が速い
 const PHOTO_Q = 0.8;     // JPEG画質
 const COLORS = [
@@ -476,6 +501,8 @@ map.on('popupopen', e => {
   if (r) r.addEventListener('click', () => resetPoint(r.getAttribute('data-ms')));
   const a = e.popup.getElement().querySelector('.attr');
   if (a) a.addEventListener('click', () => openPanel(a.getAttribute('data-ms'), null, { attrOnly: true }));
+  const rp = e.popup.getElement().querySelector('.repl');
+  if (rp) rp.addEventListener('click', () => startReplace(rp.getAttribute('data-ms')));
 });
 map.on('moveend', () => {
   const c = map.getCenter();
@@ -533,6 +560,7 @@ function popupHtml(p) {
     '<button class="shoot" type="button" data-ms="' + p[0] + '">' + (p[4] === '一時保存' ? '📝 続きを入力' : (hasPhoto ? '📷 撮影からやり直す' : '📷 撮影・入力')) + '</button>' +
     '<button class="attr" type="button" data-ms="' + p[0] + '">📝 ' + (p[4] && p[4] !== '一時保存' ? '調査内容を修正（写真はそのまま）' : '調査項目だけ入力（内業）') + '</button>' +
     '<button class="move" type="button" data-ms="' + p[0] + '">📍 位置を移動</button>' +
+    (p[5] === '新規' ? '<button class="repl" type="button" data-ms="' + p[0] + '">🔁 近くの黒い点（17000台帳）に置き換え</button>' : '') +
     (p[4] ? '<button class="reset" type="button" data-ms="' + p[0] + '">↩ 未調査に戻す</button>' : '') +
     '<a class="nav" href="https://www.google.com/maps/dir/?api=1&destination=' + curLat(p) + ',' + curLon(p) +
     '" target="_blank">Googleマップで経路</a></div>';
@@ -545,7 +573,7 @@ function draw() {
   DATA.pts.forEach(p => {
     const col = colOfPoint(p);
     const m = L.circleMarker([curLat(p), curLon(p)], { renderer, radius: 7.5, color: '#fff', weight: 1, fillColor: col, fillOpacity: 0.95 });
-    m.on('click', () => { if (moveMode || newMode) return; m.bindPopup(popupHtml(p)).openPopup(); });   // 位置指定中は吹き出しを出さない
+    m.on('click', () => { if (moveMode || newMode || replMode) return; m.bindPopup(popupHtml(p)).openPopup(); });   // 位置指定中・置き換え中は吹き出しを出さない
     m.addTo(layer);
     markers[p[0]] = { m, p };
     const name = (COLORS.find(c => c[1] === col) || COLORS[0])[0];
@@ -1513,7 +1541,9 @@ function chkSkip() { if (chkIdx + 1 < chkList.length) chkOpen(chkIdx + 1); else 
 // v20.29：対象エリア内の点のうち、調査マスターの既存行（新規登録以外）とリンクキー（mslink）が一致し座標も10m以内にある点を「17000 マスターと一致」レイヤー（濃いピンク #c2185b）に分離。表示/非表示はレイヤーコントロールで3レイヤ別々に切替。一致判定は端末が持つマスター（DATA.pts）で行うため、マスターの増減に自動で追随する。
 // v20.30：黒（対象エリア）を17000系の一番上に表示。黒専用の pane（g17paneTop、zIndex 621＝ピンク・ブルーグレーの g17pane 620 の上、ポップアップ 700 の下）と renderer17Top で描く。色・点数・トグル・ロックは不変。
 // v20.31：「17000 マスターと一致」の色を濃いピンク #c2185b から黒 #000000 に変更（対象エリアと同じ黒）。レイヤ分け・点数・トグル・描画順・ロックは不変。
+// v20.32：①新規登録を近くの黒い点（17000台帳）へ置き換える機能（新規の吹き出し→置き換えモード→黒い点をタップ→属性を並べて確認→サーバー replaceWithLedger で移行し新規を削除）。②「17000 対象エリア」の黒い点をタップするとマスターへ登録して通常の調査登録へ進める機能（サーバー adoptLedgerPoint）。どちらも pane のロックは維持し、タップ判定は地図クリックからの近傍ヒットテストで行う。「マスターと一致」「その他」はロックのまま。
 let G17 = null, g17Built = false, G17A = null, G17M = null, G17B = null, g17MatchKey = '';
+let G17PTS = [];   // 17000全点の {ms, ban, la, lo, area:'A'|'M'|'B'}（置き換え・取り込み登録のタップ判定用）
 // 調査マスターの「既存」行（p[5]が新規登録以外）の mslink→[緯度,経度] マップと、その集合を表すキー（DATA再読込時の再振り分け判定用）
 function g17MatchSrc() {
   const map = {};
@@ -1553,6 +1583,7 @@ function paintG17000() {
   for (let i = 0; i < G17.ms.length; i++) { s += G17.ms[i]; mss.push(s); }
   const src = g17MatchSrc(); g17MatchKey = src.key;
   layer17A.clearLayers(); layer17M.clearLayers(); layer17B.clearLayers();
+  G17PTS = [];
   let na = 0, nm = 0, nb = 0;
   for (let i = 0; i < G17.n; i++) {
     const la = pts[2 * i], lo = pts[2 * i + 1];
@@ -1562,13 +1593,16 @@ function paintG17000() {
       // 一致判定：リンクキーがマスター既存行と一致し、座標もその行と10m以内（実データでは全件0.71m以内）
       if (mp && Math.hypot((la - mp[0]) * 111320, (lo - mp[1]) * 111320 * Math.cos(la * Math.PI / 180)) <= 10) {
         L.circleMarker([la, lo], { renderer: renderer17, interactive: false, radius: 2.5, color: '#000000', weight: 1, fillColor: '#000000', fillOpacity: 0.9 }).addTo(layer17M);
+        G17PTS.push({ ms: mss[i], ban: (G17.b || [])[i] || '', la: la, lo: lo, area: 'M' });
         nm++;
       } else {
         L.circleMarker([la, lo], { renderer: renderer17Top, interactive: false, radius: 2.5, color: '#000000', weight: 1, fillColor: '#000000', fillOpacity: 0.9 }).addTo(layer17A);
+        G17PTS.push({ ms: mss[i], ban: (G17.b || [])[i] || '', la: la, lo: lo, area: 'A' });
         na++;
       }
     } else {
       L.circleMarker([la, lo], { renderer: renderer17, interactive: false, radius: 2.5, color: '#607d8b', weight: 1, fillColor: '#607d8b', fillOpacity: 0.9 }).addTo(layer17B);
+      G17PTS.push({ ms: mss[i], ban: (G17.b || [])[i] || '', la: la, lo: lo, area: 'B' });
       nb++;
     }
   }
@@ -1583,6 +1617,159 @@ function refreshG17000() {
 }
 map.on('overlayadd', e => { if (e.layer === layer17A || e.layer === layer17M || e.layer === layer17B) loadG17000(); });
 map.on('overlayremove', e => { if ((e.layer === layer17A || e.layer === layer17M || e.layer === layer17B) && DATA) draw(); });
+
+// ---------- 黒い点（17000 対象エリア）のタップ判定 ----------
+// pane はロックしたまま（pointerEvents:none）、地図クリックの座標から一番近い「対象エリア」の点を探す。
+// 「マスターと一致」「その他」の点は対象にしない（ロックのまま）。
+function nearest17A(latlng, maxPx) {
+  const cp = map.latLngToContainerPoint(latlng);
+  let best = null, bd = maxPx || 26;
+  G17PTS.forEach(pt => {
+    if (pt.area !== 'A') return;
+    const d = cp.distanceTo(map.latLngToContainerPoint([pt.la, pt.lo]));
+    if (d <= bd) { bd = d; best = pt; }
+  });
+  return best;
+}
+
+// ---------- 新規登録を黒い点（17000台帳）へ置き換え ----------
+// 流れ：新規の吹き出しで「置き換え」を押す → 置き換えモードで黒い点をタップ → 属性を並べて確認 → 置き換えOK
+var replMode = false, replSrc = null, replTarget = null, replRing = null, replRing2 = null, replacing = false;
+function startReplace(ms) {
+  if (cur) { msg('入力中の人孔を先に完了・一時保存してください', 2500); return; }
+  const p = DATA.pts.find(q => String(q[0]) === String(ms));
+  if (!p || p[5] !== '新規') { msg('新規登録の点だけ置き換えできます', 2500); return; }
+  replMode = true; replSrc = p; replTarget = null;
+  document.body.classList.add('replmode');
+  $('replBanner').style.display = 'block';
+  map.closePopup();
+  if (!map.hasLayer(layer17A)) map.addLayer(layer17A);   // 黒い点が見えるようにする
+  if (!G17) loadG17000();
+  if (replRing) map.removeLayer(replRing);
+  replRing = L.circleMarker([p[2], p[3]], { renderer, interactive: false, radius: 14, color: '#1565c0', weight: 4, fill: false }).addTo(map);
+  map.setView([p[2], p[3]], Math.max(map.getZoom(), 17));
+  msg('置き換え先の黒い点（17000台帳）をタップしてください', 3000);
+}
+function exitReplace() {
+  replMode = false; replSrc = null; replTarget = null;
+  document.body.classList.remove('replmode');
+  $('replBanner').style.display = 'none';
+  $('repl').classList.remove('open');
+  if (replRing) { map.removeLayer(replRing); replRing = null; }
+  if (replRing2) { map.removeLayer(replRing2); replRing2 = null; }
+}
+function cancelReplace() { exitReplace(); msg('置き換えをやめました', 1500); }
+function closeRepl() {   // 確認画面だけ閉じる（置き換えモードは続く。別の黒い点をタップし直せる）
+  $('repl').classList.remove('open');
+  replTarget = null;
+  if (replRing2) { map.removeLayer(replRing2); replRing2 = null; }
+}
+function replPick(latlng) {
+  if (!G17PTS.length) { msg('17000図形を読み込み中です。少し待ってからタップしてください', 2200); return; }
+  const hit = nearest17A(latlng, 30);
+  if (!hit) { msg('近くに黒い点がありません。黒い点の近くをタップしてください', 2200); return; }
+  replTarget = hit;
+  if (replRing2) map.removeLayer(replRing2);
+  replRing2 = L.circleMarker([hit.la, hit.lo], { renderer, interactive: false, radius: 11, color: '#000000', weight: 4, fill: false }).addTo(map);
+  openReplPanel();
+}
+function openReplPanel() {
+  const p = replSrc, t = replTarget;
+  const dist = bearing(p[2], p[3], t.la, t.lo).d;
+  const svVal = f => {
+    const v = svOf(p, f.key);
+    const o = (p[13] && p[13]._other && p[13]._other[f.key]) || '';
+    return v ? esc(codeName(f.key, v)) + (o ? '（' + esc(o) + '）' : '') : '—';
+  };
+  const rows = [
+    ['人孔番号', esc(banOf(p) || '（なし）'), esc(t.ban || '（なし）')],
+    ['リンクキー', esc(String(p[0])), esc(String(t.ms))],
+    ['座標', esc(fmtLL(p[2], p[3])), esc(fmtLL(t.la, t.lo)) + '<br>（新規の位置から約' + dist.toFixed(1) + 'm）'],
+    ['調査状況', esc(p[4] || '未調査'), '未調査（台帳のみ）'],
+    ['調査者', esc(svOf(p, '_worker') || '—'), '—'],
+  ].concat(SV.map(f => [f.name, svVal(f), '—']));
+  const hasPh = p[12] && (p[12].fukei || p[12].futa);
+  $('replBody').innerHTML =
+    '<table class="ledger"><tr><th></th><td class="src"><b>新規登録（移す内容）</b></td><td><b>黒い点（移し先）</b></td></tr>' +
+    rows.map(r => '<tr><th>' + esc(r[0]) + '</th><td class="src">' + r[1] + '</td><td>' + r[2] + '</td></tr>').join('') +
+    '<tr><th>写真</th><td class="src">' + (hasPh ? '風景・蓋の写真を引き継ぎます' : '写真はありません') + '</td><td>—</td></tr></table>' +
+    (hasPh ? '<div style="display:flex;gap:8px;margin-top:8px"><img class="rphoto" id="replFukei" alt=""><img class="rphoto" id="replFuta" alt=""></div>' : '') +
+    '<div style="font-size:13px;color:#666;margin-top:10px">置き換え後は、新規登録の調査内容・写真が黒い点の行へ移り、新規登録は削除されます。台帳側の人孔番号・座標で正式な行になります。</div>';
+  $('repl').classList.add('open');
+  if (hasPh) {
+    google.script.run.withSuccessHandler(ph => {
+      const a = $('replFukei'), b = $('replFuta');
+      if (a && ph.fukei) a.src = 'data:image/jpeg;base64,' + ph.fukei; else if (a) a.style.display = 'none';
+      if (b && ph.futa) b.src = 'data:image/jpeg;base64,' + ph.futa; else if (b) b.style.display = 'none';
+    }).withFailureHandler(() => {}).getPhotos(p[12], TOKEN);
+  }
+}
+function doReplace() {
+  if (replacing || !replSrc || !replTarget) return;
+  replacing = true;
+  const btn = $('replOk'); btn.disabled = true; btn.textContent = '置き換え中…';
+  google.script.run
+    .withSuccessHandler(r => {
+      replacing = false; btn.disabled = false; btn.textContent = '置き換えOK';
+      const i = DATA.pts.findIndex(q => String(q[0]) === String(replSrc[0]));
+      if (i >= 0) DATA.pts.splice(i, 1);
+      if (r.pt) {
+        const j = DATA.pts.findIndex(q => String(q[0]) === String(r.pt[0]));
+        if (j >= 0) DATA.pts[j] = r.pt; else DATA.pts.push(r.pt);
+      }
+      exitReplace();
+      draw(); refreshG17000();
+      msg('置き換えました：' + (r.pt ? (banOf(r.pt) || 'リンクキー ' + r.pt[0]) : ''), 3000);
+    })
+    .withFailureHandler(e => {
+      replacing = false; btn.disabled = false; btn.textContent = '置き換えOK';
+      if (needLogin(e)) { showLogin('ログインの期限が切れました。もう一度ログインしてください'); return; }
+      msg('置き換えできませんでした：' + e.message, 4500);
+    })
+    .replaceWithLedger({ token: TOKEN, newMs: String(replSrc[0]), ms: replTarget.ms, ban: replTarget.ban, lat: replTarget.la, lon: replTarget.lo });
+}
+
+// ---------- 黒い点（17000 対象エリア）をマスターに登録して調査登録へ ----------
+let adopting = false;
+function adoptBlack(pt) {
+  if (adopting) return;
+  if (!confirm('黒い点（' + (pt.ban || '人孔番号なし') + '／リンクキー ' + pt.ms + '）をマスターに登録して、調査登録を始めますか？\n\n・台帳の点としてマスターに追加されます（新規登録ではありません）\n・登録後、そのまま撮影・入力の画面が開きます')) return;
+  adopting = true;
+  msg('マスターに登録しています…');
+  google.script.run
+    .withSuccessHandler(r => {
+      adopting = false;
+      const np = r.pt;
+      const i = DATA.pts.findIndex(q => String(q[0]) === String(np[0]));
+      if (i >= 0) DATA.pts[i] = np; else DATA.pts.push(np);
+      draw(); refreshG17000();
+      msg(r.already ? 'すでにマスターにありました。調査登録を開きます' : 'マスターに登録しました。そのまま調査登録を続けてください', 2500);
+      openPanel(String(np[0]));
+    })
+    .withFailureHandler(e => {
+      adopting = false;
+      if (needLogin(e)) { showLogin('ログインの期限が切れました。もう一度ログインしてください'); return; }
+      msg('登録できませんでした：' + e.message, 4000);
+    })
+    .adoptLedgerPoint({ token: TOKEN, ms: pt.ms, ban: pt.ban, lat: pt.la, lon: pt.lo });
+}
+
+// 地図クリックの振り分け（置き換えモード中は黒い点の選択、それ以外は黒い点の取り込み登録）
+map.on('click', e => {
+  if (replMode) { replPick(e.latlng); return; }
+  if (newMode || moveMode || cur || adopting) return;
+  if (!map.hasLayer(layer17A) || !G17PTS.length) return;
+  const hit = nearest17A(e.latlng, 26);
+  if (!hit) return;
+  // 調査シンボルの近くをタップしたときは、そちらの吹き出しを優先する
+  const cp = map.latLngToContainerPoint(e.latlng);
+  if (DATA && DATA.pts) {
+    for (const p of DATA.pts) {
+      if (cp.distanceTo(map.latLngToContainerPoint([curLat(p), curLon(p)])) <= 26) return;
+    }
+  }
+  adoptBlack(hit);
+});
 
 let ROADS = null;
 function decFlat(a) {
