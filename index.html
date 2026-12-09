@@ -418,7 +418,7 @@
 <script src="config.js"></script>
 <script src="device.js?v=20261205a"></script>
 <script>
-const VERSION = '端末版 v20.18';
+const VERSION = '端末版 v20.19';
 const PHOTO_MAX = 1280;   // 写真の長辺(px)。小さいほど送信が速い
 const PHOTO_Q = 0.8;     // JPEG画質
 const COLORS = [
@@ -1069,25 +1069,91 @@ function skipPhotos() {
   go(2);
 }
 
-// 横長(4:3)・長辺 PHOTO_MAX px のJPEG。縦長の写真は中央を横長に切り出す
-function toLandscape(file) {
-  return new Promise((ok, ng) => {
-    const url = URL.createObjectURL(file);
-    const img = new Image();
-    img.onload = () => {
-      const w = img.naturalWidth, h = img.naturalHeight;
-      let sy = 0, sw = w, sh = h;
-      if (h > w) { sh = Math.round(w * 3 / 4); sy = Math.round((h - sh) / 2); }
-      const s = Math.min(1, PHOTO_MAX / sw);
-      const c = document.createElement('canvas');
-      c.width = Math.round(sw * s); c.height = Math.round(sh * s);
-      c.getContext('2d').drawImage(img, 0, sy, sw, sh, 0, 0, c.width, c.height);
-      URL.revokeObjectURL(url);
-      ok({ data: c.toDataURL('image/jpeg', PHOTO_Q), cropped: h > w });
-    };
-    img.onerror = ng;
-    img.src = url;
+// JPEG先頭から EXIF Orientation（1〜8）と元の画素サイズ（SOF）を読む。読めなければ {o:1,rw:0,rh:0}
+function readJpegHead(file) {
+  return new Promise(res => {
+    const done = (o, rw, rh) => res({ o: (o >= 1 && o <= 8) ? o : 1, rw: rw || 0, rh: rh || 0 });
+    try {
+      const r = new FileReader();
+      r.onload = () => {
+        try {
+          const v = new DataView(r.result);
+          if (v.byteLength < 4 || v.getUint16(0) !== 0xFFD8) return done(1); // JPEGでない
+          let o = 1, rw = 0, rh = 0, off = 2;
+          while (off + 4 <= v.byteLength) {
+            const marker = v.getUint16(off);
+            if ((marker & 0xFF00) !== 0xFF00 || marker === 0xFFDA) break; // 画像データ開始で終了
+            const len = v.getUint16(off + 2);
+            if (marker === 0xFFE1 && off + 10 <= v.byteLength &&
+                v.getUint32(off + 4) === 0x45786966 && v.getUint16(off + 8) === 0) { // "Exif\0\0"
+              const t = off + 10, le = v.getUint16(t) === 0x4949; // TIFF "II"=LE / "MM"=BE
+              const g16 = p => v.getUint16(p, le), g32 = p => v.getUint32(p, le);
+              if (g16(t + 2) === 42) {
+                const ifd = t + g32(t + 4), n = g16(ifd);
+                for (let i = 0; i < n; i++) {
+                  const e = ifd + 2 + i * 12;
+                  if (e + 12 <= v.byteLength && g16(e) === 0x0112) { o = g16(e + 8); break; }
+                }
+              }
+            }
+            if ((marker === 0xFFC0 || marker === 0xFFC2) && off + 9 <= v.byteLength) { // SOF0/SOF2
+              rh = v.getUint16(off + 5); rw = v.getUint16(off + 7);
+              break;
+            }
+            off += 2 + len;
+          }
+          done(o, rw, rh);
+        } catch (e) { done(1); }
+      };
+      r.onerror = () => done(1);
+      r.readAsArrayBuffer(file.slice(0, 1024 * 1024));
+    } catch (e) { done(1); }
   });
+}
+
+// 横長(4:3)・長辺 PHOTO_MAX px のJPEG。縦長の写真は中央を横長に切り出す
+// EXIFの向き（回転・反転）を画素に焼き付けてから処理するので、出力JPEGは向き情報に依存しない
+async function toLandscape(file) {
+  const head = await readJpegHead(file);
+  let src = null;
+  if (window.createImageBitmap) {
+    try { src = await createImageBitmap(file, { imageOrientation: 'none' }); } catch (e) { src = null; }
+  }
+  if (!src) {
+    src = await new Promise((ok, ng) => {
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => { URL.revokeObjectURL(url); ok(img); };
+      img.onerror = e => { URL.revokeObjectURL(url); ng(e); };
+      img.src = url;
+    });
+  }
+  const w = src.width || src.naturalWidth, h = src.height || src.naturalHeight;
+  let o = head.o;
+  // デコーダが既にEXIF回転を適用していた場合（縦横が入れ替わって返ってきた場合）は二重回転を避ける
+  if (o >= 5 && head.rw && w === head.rh && h === head.rw) o = 1;
+  const swap = o >= 5, ow = swap ? h : w, oh = swap ? w : h;
+  const oc = document.createElement('canvas');
+  oc.width = ow; oc.height = oh;
+  const octx = oc.getContext('2d');
+  switch (o) { // EXIF Orientation 1〜8 の回転・反転
+    case 2: octx.transform(-1, 0, 0, 1, w, 0); break;
+    case 3: octx.transform(-1, 0, 0, -1, w, h); break;
+    case 4: octx.transform(1, 0, 0, -1, 0, h); break;
+    case 5: octx.transform(0, 1, 1, 0, 0, 0); break;
+    case 6: octx.transform(0, 1, -1, 0, h, 0); break;
+    case 7: octx.transform(0, -1, -1, 0, h, w); break;
+    case 8: octx.transform(0, -1, 1, 0, 0, w); break;
+  }
+  octx.drawImage(src, 0, 0);
+  if (src.close) src.close();
+  let sy = 0, sw = ow, sh = oh;
+  if (oh > ow) { sh = Math.round(ow * 3 / 4); sy = Math.round((oh - sh) / 2); }
+  const s = Math.min(1, PHOTO_MAX / sw);
+  const c = document.createElement('canvas');
+  c.width = Math.round(sw * s); c.height = Math.round(sh * s);
+  c.getContext('2d').drawImage(oc, 0, sy, sw, sh, 0, 0, c.width, c.height);
+  return { data: c.toDataURL('image/jpeg', PHOTO_Q), cropped: oh > ow };
 }
 function showShot(key, b64, isNew) {
   shots[key] = b64;
