@@ -418,7 +418,7 @@
 <script src="config.js"></script>
 <script src="device.js?v=20261205a"></script>
 <script>
-const VERSION = '端末版 v20.24';
+const VERSION = '端末版 v20.25';
 const PHOTO_MAX = 1280;   // 写真の長辺(px)。小さいほど送信が速い
 const PHOTO_Q = 0.8;     // JPEG画質
 const COLORS = [
@@ -484,6 +484,11 @@ function urlParam(cb) {
   try { google.script.url.getLocation(loc => cb((loc && loc.parameter) || {})); } catch (e) { cb({}); }
 }
 const renderer = L.canvas({ padding: 0.5, tolerance: 6 });
+// 全役17000図形専用：調査ポイント（overlayPane=400）より上の pane に描き、クリックは下へ素通りさせる（ロック）
+map.createPane('g17pane');
+map.getPane('g17pane').style.zIndex = 620;
+map.getPane('g17pane').style.pointerEvents = 'none';
+const renderer17 = L.canvas({ pane: 'g17pane', padding: 0.5 });
 const layer = L.layerGroup().addTo(map);
 let DATA = null, markers = {};
 
@@ -1490,7 +1495,7 @@ function chkSkip() { if (chkIdx + 1 < chkList.length) chkOpen(chkIdx + 1); else 
 
 
 // ---------- 道路種別の候補（市提供の図形データ・端末に保存して使う） ----------
-// ---------- 全役17000図形レイヤー（台帳の全点・参照用。g17000.json を道路データと同じ差分形式で読む） ----------
+// ---------- 全役17000図形レイヤー（台帳の全点・参照用。調査ポイントより上に表示し、選択できないようロック。g17000.json を道路データと同じ差分形式で読む） ----------
 let G17 = null, g17Built = false;
 function loadG17000() {
   if (G17) { buildG17000(); return; }
@@ -1507,11 +1512,9 @@ function buildG17000() {
   if (!G17 || g17Built) return;
   g17Built = true;
   const pts = decFlat(G17.ll);          // [緯度, 経度, 緯度, 経度, ...]（×100000 の差分を戻した値）
-  let ms = 0;
   for (let i = 0; i < G17.n; i++) {
-    ms += G17.ms[i];
-    const m = L.circleMarker([pts[2 * i], pts[2 * i + 1]], { renderer, radius: 2.5, color: '#000000', weight: 1, fillColor: '#000000', fillOpacity: 0.9 });
-    m.bindPopup('<div class="pop"><b>' + esc(G17.b[i] || '（人孔番号なし）') + '</b>　<span style="color:#666">リンクキー ' + ms + '</span><br>全役17000図形（台帳データ・参照用）</div>');
+    // ロック：interactive:false＋pane の pointerEvents:none で、タップしても何も起きずイベントは下の調査ポイントへ抜ける
+    const m = L.circleMarker([pts[2 * i], pts[2 * i + 1]], { renderer: renderer17, interactive: false, radius: 2.5, color: '#000000', weight: 1, fillColor: '#000000', fillOpacity: 0.9 });
     m.addTo(layer17000);
   }
   msg('全役17000図形 ' + G17.n.toLocaleString() + '点を表示', 2500);
