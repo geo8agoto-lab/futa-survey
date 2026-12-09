@@ -418,7 +418,7 @@
 <script src="config.js"></script>
 <script src="device.js?v=20261205a"></script>
 <script>
-const VERSION = '端末版 v20.25';
+const VERSION = '端末版 v20.26';
 const PHOTO_MAX = 1280;   // 写真の長辺(px)。小さいほど送信が速い
 const PHOTO_Q = 0.8;     // JPEG画質
 const COLORS = [
@@ -546,7 +546,7 @@ function draw() {
   });
   $('legend').innerHTML = COLORS.map(c =>
     '<div><span class="dot" style="background:' + c[1] + '"></span>' + c[0] + '　' + (counts[c[0]] || 0) + '</div>').join('') +
-    (map.hasLayer(layer17000) ? '<div><span class="dot" style="background:#000000"></span>全役17000図形　' + (G17 ? G17.n.toLocaleString() : '17,311') + '</div>' : '') +
+    (map.hasLayer(layer17000) ? '<div><span class="dot" style="background:#000000"></span>全役17000図形　' + (G17shown !== null ? G17shown.toLocaleString() : (G17 ? G17.n.toLocaleString() : '17,311')) + '</div>' : '') +
     '<div style="font-size:11px;color:#888">撮影対応版 ' + VERSION + '</div>' +
     '<div class="who">ログイン：' + esc(DATA.me || '') + '<a href="#" onclick="doLogout();return false;">ログアウト</a></div>';
 }
@@ -1496,7 +1496,13 @@ function chkSkip() { if (chkIdx + 1 < chkList.length) chkOpen(chkIdx + 1); else 
 
 // ---------- 道路種別の候補（市提供の図形データ・端末に保存して使う） ----------
 // ---------- 全役17000図形レイヤー（台帳の全点・参照用。調査ポイントより上に表示し、選択できないようロック。g17000.json を道路データと同じ差分形式で読む） ----------
-let G17 = null, g17Built = false;
+let G17 = null, g17Built = false, G17shown = null;
+// 北限フィルタ（表示だけの絞り込み。g17000.json・元の台帳データは消さない）
+// 調査マスターの最北点は緯度35.40470（N000-E605-M1）のため、これより北の17000点は調査エリア外として描画しない。
+// 例外：地図上部の長良川（金華橋南側の帯＝経度136.738〜136.753・緯度35.4200以北）にある48点は、川の中の点として残す。
+// 戻すときは G17_NORTH_LIMIT を null にすれば全点表示に戻る。
+const G17_NORTH_LIMIT = 35.4047;
+const G17_RIVER = { lat: 35.4200, lonMin: 136.738, lonMax: 136.753 };
 function loadG17000() {
   if (G17) { buildG17000(); return; }
   const handle = t => {
@@ -1512,12 +1518,19 @@ function buildG17000() {
   if (!G17 || g17Built) return;
   g17Built = true;
   const pts = decFlat(G17.ll);          // [緯度, 経度, 緯度, 経度, ...]（×100000 の差分を戻した値）
+  let shown = 0;
   for (let i = 0; i < G17.n; i++) {
+    const la = pts[2 * i], lo = pts[2 * i + 1];
+    // 北限フィルタ：マスター範囲より北は描かない（長良川の帯だけは例外として残す）
+    if (G17_NORTH_LIMIT !== null && la > G17_NORTH_LIMIT &&
+        !(la >= G17_RIVER.lat && lo >= G17_RIVER.lonMin && lo <= G17_RIVER.lonMax)) continue;
     // ロック：interactive:false＋pane の pointerEvents:none で、タップしても何も起きずイベントは下の調査ポイントへ抜ける
-    const m = L.circleMarker([pts[2 * i], pts[2 * i + 1]], { renderer: renderer17, interactive: false, radius: 2.5, color: '#000000', weight: 1, fillColor: '#000000', fillOpacity: 0.9 });
+    const m = L.circleMarker([la, lo], { renderer: renderer17, interactive: false, radius: 2.5, color: '#000000', weight: 1, fillColor: '#000000', fillOpacity: 0.9 });
     m.addTo(layer17000);
+    shown++;
   }
-  msg('全役17000図形 ' + G17.n.toLocaleString() + '点を表示', 2500);
+  G17shown = shown;
+  msg('全役17000図形 ' + shown.toLocaleString() + '点を表示', 2500);
   if (DATA) draw();
 }
 map.on('overlayadd', e => { if (e.layer === layer17000) loadG17000(); });
