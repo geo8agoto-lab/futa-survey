@@ -504,19 +504,20 @@
     const css = document.createElement('style');
     css.textContent =
       // v20261210b：パネルを右下から右上（上部バーの下）へ移動。右下のレイヤー選択コントロールと重ならないようにするため
-      '#dvBox{position:absolute;top:64px;right:10px;max-width:46vw;z-index:1000;background:rgba(255,255,255,.95);padding:8px 10px;border-radius:8px;' +
-      'box-shadow:0 1px 4px rgba(0,0,0,.3);font-size:13px;text-align:right;line-height:1.5}' +
-      '#dvBox button{display:block;width:100%;margin-top:6px;padding:9px 10px;border:0;border-radius:6px;font-size:14px}' +
+      // v20261210c：パネルを一回り小さくした（後藤さん指示「表示ボックスももう一回り小さく」）。フォント・余白・ボタンの高さを一段詰めた。位置（右上）・中身は不変
+      '#dvBox{position:absolute;top:64px;right:10px;max-width:46vw;z-index:1000;background:rgba(255,255,255,.95);padding:6px 8px;border-radius:7px;' +
+      'box-shadow:0 1px 4px rgba(0,0,0,.3);font-size:12px;text-align:right;line-height:1.4}' +
+      '#dvBox button{display:block;width:100%;margin-top:5px;padding:7px 8px;border:0;border-radius:6px;font-size:13px}' +
       '#dvSync{background:#e65100;color:#fff;font-weight:bold}#dvTiles{background:#eceff1;color:#1f4e78}' +
-      '#dvNet{display:inline-block;color:#fff;border-radius:4px;padding:0 6px;margin-right:6px;font-size:12px}' +
-      '@media (min-width:700px){#dvBox{bottom:auto;top:74px;max-width:none;font-size:14px}#dvBox button{font-size:15px}}';
+      '#dvNet{display:inline-block;color:#fff;border-radius:4px;padding:0 5px;margin-right:5px;font-size:11px}' +
+      '@media (min-width:700px){#dvBox{bottom:auto;top:74px;max-width:none;font-size:13px}#dvBox button{font-size:14px}}';
     document.head.appendChild(css);
     const box = document.createElement('div');
     box.id = 'dvBox';
     box.innerHTML = '<div><b style="color:#e65100">端末版</b>　<span id="dvNet"></span><span id="dvCount"></span></div>' +
       '<button id="dvSync" type="button">⇅ ドライブに更新</button>' +
       '<button id="dvTiles" type="button">🗺 この範囲の地図を保存</button>' +
-      '<a href="#" id="dvTest" style="display:block;margin-top:6px;font-size:12px;color:#1f4e78">接続テスト</a>';
+      '<a href="#" id="dvTest" style="display:block;margin-top:5px;font-size:11px;color:#1f4e78">接続テスト</a>';
     document.body.appendChild(box);
     const dg = document.createElement('div');
     dg.id = 'dvDiag';
