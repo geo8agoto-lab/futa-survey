@@ -418,7 +418,7 @@
 <script src="config.js"></script>
 <script src="device.js?v=20261205a"></script>
 <script>
-const VERSION = '端末版 v20.30';
+const VERSION = '端末版 v20.31';
 const PHOTO_MAX = 1280;   // 写真の長辺(px)。小さいほど送信が速い
 const PHOTO_Q = 0.8;     // JPEG画質
 const COLORS = [
@@ -554,7 +554,7 @@ function draw() {
   $('legend').innerHTML = COLORS.map(c =>
     '<div><span class="dot" style="background:' + c[1] + '"></span>' + c[0] + '　' + (counts[c[0]] || 0) + '</div>').join('') +
     (map.hasLayer(layer17A) ? '<div><span class="dot" style="background:#000000"></span>17000 対象エリア　' + (G17A !== null ? G17A.toLocaleString() : (G17 ? G17.n.toLocaleString() : '17,311')) + '</div>' : '') +
-    (map.hasLayer(layer17M) ? '<div><span class="dot" style="background:#c2185b"></span>17000 マスターと一致　' + (G17M !== null ? G17M.toLocaleString() : '0') + '</div>' : '') +
+    (map.hasLayer(layer17M) ? '<div><span class="dot" style="background:#000000"></span>17000 マスターと一致　' + (G17M !== null ? G17M.toLocaleString() : '0') + '</div>' : '') +
     (map.hasLayer(layer17B) ? '<div><span class="dot" style="background:#607d8b"></span>17000 その他　' + (G17B !== null ? G17B.toLocaleString() : (G17 ? G17.n.toLocaleString() : '17,311')) + '</div>' : '') +
     '<div style="font-size:11px;color:#888">撮影対応版 ' + VERSION + '</div>' +
     '<div class="who">ログイン：' + esc(DATA.me || '') + '<a href="#" onclick="doLogout();return false;">ログアウト</a></div>';
@@ -1512,6 +1512,7 @@ function chkSkip() { if (chkIdx + 1 < chkList.length) chkOpen(chkIdx + 1); else 
 // 元データ（g17000.json）は一切変更しない。北限フィルタ（v20.26）はこの区域判定に置き換えたため廃止。
 // v20.29：対象エリア内の点のうち、調査マスターの既存行（新規登録以外）とリンクキー（mslink）が一致し座標も10m以内にある点を「17000 マスターと一致」レイヤー（濃いピンク #c2185b）に分離。表示/非表示はレイヤーコントロールで3レイヤ別々に切替。一致判定は端末が持つマスター（DATA.pts）で行うため、マスターの増減に自動で追随する。
 // v20.30：黒（対象エリア）を17000系の一番上に表示。黒専用の pane（g17paneTop、zIndex 621＝ピンク・ブルーグレーの g17pane 620 の上、ポップアップ 700 の下）と renderer17Top で描く。色・点数・トグル・ロックは不変。
+// v20.31：「17000 マスターと一致」の色を濃いピンク #c2185b から黒 #000000 に変更（対象エリアと同じ黒）。レイヤ分け・点数・トグル・描画順・ロックは不変。
 let G17 = null, g17Built = false, G17A = null, G17M = null, G17B = null, g17MatchKey = '';
 // 調査マスターの「既存」行（p[5]が新規登録以外）の mslink→[緯度,経度] マップと、その集合を表すキー（DATA再読込時の再振り分け判定用）
 function g17MatchSrc() {
@@ -1560,7 +1561,7 @@ function paintG17000() {
       const mp = src.map[String(mss[i])];
       // 一致判定：リンクキーがマスター既存行と一致し、座標もその行と10m以内（実データでは全件0.71m以内）
       if (mp && Math.hypot((la - mp[0]) * 111320, (lo - mp[1]) * 111320 * Math.cos(la * Math.PI / 180)) <= 10) {
-        L.circleMarker([la, lo], { renderer: renderer17, interactive: false, radius: 2.5, color: '#c2185b', weight: 1, fillColor: '#c2185b', fillOpacity: 0.9 }).addTo(layer17M);
+        L.circleMarker([la, lo], { renderer: renderer17, interactive: false, radius: 2.5, color: '#000000', weight: 1, fillColor: '#000000', fillOpacity: 0.9 }).addTo(layer17M);
         nm++;
       } else {
         L.circleMarker([la, lo], { renderer: renderer17Top, interactive: false, radius: 2.5, color: '#000000', weight: 1, fillColor: '#000000', fillOpacity: 0.9 }).addTo(layer17A);
