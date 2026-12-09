@@ -418,7 +418,7 @@
 <script src="config.js"></script>
 <script src="device.js?v=20261205a"></script>
 <script>
-const VERSION = '端末版 v20.29';
+const VERSION = '端末版 v20.30';
 const PHOTO_MAX = 1280;   // 写真の長辺(px)。小さいほど送信が速い
 const PHOTO_Q = 0.8;     // JPEG画質
 const COLORS = [
@@ -491,6 +491,11 @@ map.createPane('g17pane');
 map.getPane('g17pane').style.zIndex = 620;
 map.getPane('g17pane').style.pointerEvents = 'none';
 const renderer17 = L.canvas({ pane: 'g17pane', padding: 0.5 });
+// 黒（17000 対象エリア）専用：17000系の中で一番上に描くための pane（g17pane=620 の上、ポップアップ pane=700 の下）。クリックは同じく素通りさせる
+map.createPane('g17paneTop');
+map.getPane('g17paneTop').style.zIndex = 621;
+map.getPane('g17paneTop').style.pointerEvents = 'none';
+const renderer17Top = L.canvas({ pane: 'g17paneTop', padding: 0.5 });
 const layer = L.layerGroup().addTo(map);
 let DATA = null, markers = {};
 
@@ -1506,6 +1511,7 @@ function chkSkip() { if (chkIdx + 1 < chkList.length) chkOpen(chkIdx + 1); else 
 // v20.28：対象エリアを北東側へ拡張（AREA17N）。現行エリアの外にあった調査マスター1,300点（加納・鶉・厚見方面の塊）の凹包に約120mの余裕を持たせたポリゴンで、マスター全5,153点がレイヤAに含まれるようにした。
 // 元データ（g17000.json）は一切変更しない。北限フィルタ（v20.26）はこの区域判定に置き換えたため廃止。
 // v20.29：対象エリア内の点のうち、調査マスターの既存行（新規登録以外）とリンクキー（mslink）が一致し座標も10m以内にある点を「17000 マスターと一致」レイヤー（濃いピンク #c2185b）に分離。表示/非表示はレイヤーコントロールで3レイヤ別々に切替。一致判定は端末が持つマスター（DATA.pts）で行うため、マスターの増減に自動で追随する。
+// v20.30：黒（対象エリア）を17000系の一番上に表示。黒専用の pane（g17paneTop、zIndex 621＝ピンク・ブルーグレーの g17pane 620 の上、ポップアップ 700 の下）と renderer17Top で描く。色・点数・トグル・ロックは不変。
 let G17 = null, g17Built = false, G17A = null, G17M = null, G17B = null, g17MatchKey = '';
 // 調査マスターの「既存」行（p[5]が新規登録以外）の mslink→[緯度,経度] マップと、その集合を表すキー（DATA再読込時の再振り分け判定用）
 function g17MatchSrc() {
@@ -1557,7 +1563,7 @@ function paintG17000() {
         L.circleMarker([la, lo], { renderer: renderer17, interactive: false, radius: 2.5, color: '#c2185b', weight: 1, fillColor: '#c2185b', fillOpacity: 0.9 }).addTo(layer17M);
         nm++;
       } else {
-        L.circleMarker([la, lo], { renderer: renderer17, interactive: false, radius: 2.5, color: '#000000', weight: 1, fillColor: '#000000', fillOpacity: 0.9 }).addTo(layer17A);
+        L.circleMarker([la, lo], { renderer: renderer17Top, interactive: false, radius: 2.5, color: '#000000', weight: 1, fillColor: '#000000', fillOpacity: 0.9 }).addTo(layer17A);
         na++;
       }
     } else {
