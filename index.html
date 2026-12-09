@@ -418,7 +418,7 @@
 <script src="config.js"></script>
 <script src="device.js?v=20261205a"></script>
 <script>
-const VERSION = '端末版 v20.17';
+const VERSION = '端末版 v20.18';
 const PHOTO_MAX = 1280;   // 写真の長辺(px)。小さいほど送信が速い
 const PHOTO_Q = 0.8;     // JPEG画質
 const COLORS = [
@@ -463,7 +463,8 @@ const base = {
     { maxZoom: 20, maxNativeZoom: 18, attribution: '地理院タイル' }),
 };
 base['地理院 淡色地図'].addTo(map);   // 端末版：保存できる地理院の地図を最初に
-L.control.layers(base, null, { position: 'bottomright' }).addTo(map);
+const layer17000 = L.layerGroup();   // 全役17000図形（台帳の全点・参照用）：初期状態は非表示
+L.control.layers(base, { '全役17000図形': layer17000 }, { position: 'bottomright' }).addTo(map);
 map.on('popupopen', e => {
   const b = e.popup.getElement().querySelector('.shoot');
   if (b) b.addEventListener('click', () => openPanel(b.getAttribute('data-ms')));
@@ -540,6 +541,7 @@ function draw() {
   });
   $('legend').innerHTML = COLORS.map(c =>
     '<div><span class="dot" style="background:' + c[1] + '"></span>' + c[0] + '　' + (counts[c[0]] || 0) + '</div>').join('') +
+    (map.hasLayer(layer17000) ? '<div><span class="dot" style="background:#90a4ae"></span>全役17000図形　' + (G17 ? G17.n.toLocaleString() : '17,311') + '</div>' : '') +
     '<div style="font-size:11px;color:#888">撮影対応版 ' + VERSION + '</div>' +
     '<div class="who">ログイン：' + esc(DATA.me || '') + '<a href="#" onclick="doLogout();return false;">ログアウト</a></div>';
 }
@@ -1422,6 +1424,36 @@ function chkSkip() { if (chkIdx + 1 < chkList.length) chkOpen(chkIdx + 1); else 
 
 
 // ---------- 道路種別の候補（市提供の図形データ・端末に保存して使う） ----------
+// ---------- 全役17000図形レイヤー（台帳の全点・参照用。g17000.json を道路データと同じ差分形式で読む） ----------
+let G17 = null, g17Built = false;
+function loadG17000() {
+  if (G17) { buildG17000(); return; }
+  const handle = t => {
+    try { localStorage.setItem('futaG17000', t); } catch (e) {}
+    try { G17 = JSON.parse(t); } catch (e) { return; }
+    buildG17000();
+  };
+  try { const c = localStorage.getItem('futaG17000'); if (c) { G17 = JSON.parse(c); buildG17000(); } } catch (e) {}
+  fetch('g17000.json').then(r => { if (!r.ok) throw 0; return r.text(); }).then(handle)
+    .catch(() => { fetch('https://geo8agoto-lab.github.io/futa-survey/g17000.json').then(r => { if (!r.ok) throw 0; return r.text(); }).then(handle).catch(() => {}); });
+}
+function buildG17000() {
+  if (!G17 || g17Built) return;
+  g17Built = true;
+  const pts = decFlat(G17.ll);          // [緯度, 経度, 緯度, 経度, ...]（×100000 の差分を戻した値）
+  let ms = 0;
+  for (let i = 0; i < G17.n; i++) {
+    ms += G17.ms[i];
+    const m = L.circleMarker([pts[2 * i], pts[2 * i + 1]], { renderer, radius: 4, color: '#37474f', weight: 1, fillColor: '#90a4ae', fillOpacity: 0.85 });
+    m.bindPopup('<div class="pop"><b>' + esc(G17.b[i] || '（人孔番号なし）') + '</b>　<span style="color:#666">リンクキー ' + ms + '</span><br>全役17000図形（台帳データ・参照用）</div>');
+    m.addTo(layer17000);
+  }
+  msg('全役17000図形 ' + G17.n.toLocaleString() + '点を表示', 2500);
+  if (DATA) draw();
+}
+map.on('overlayadd', e => { if (e.layer === layer17000) loadG17000(); });
+map.on('overlayremove', e => { if (e.layer === layer17000 && DATA) draw(); });
+
 let ROADS = null;
 function decFlat(a) {
   const out = []; let x = 0, y = 0;
