@@ -456,7 +456,7 @@
 <script src="config.js"></script>
 <script src="device.js?v=20261210c"></script>
 <script>
-const VERSION = '端末版 v20.44';
+const VERSION = '端末版 v20.45';
 const PHOTO_MAX = 1280;   // 写真の長辺(px)。小さいほど送信が速い
 const PHOTO_Q = 0.8;     // JPEG画質
 const COLORS = [
@@ -576,7 +576,7 @@ function popupHtml(p) {
     '<button class="shoot" type="button" data-ms="' + p[0] + '">' + (p[4] === '一時保存' ? '📝 続きを入力' : (hasPhoto ? '📷 撮影からやり直す' : '📷 撮影・入力')) + '</button>' +
     '<button class="attr" type="button" data-ms="' + p[0] + '">📝 ' + (p[4] && p[4] !== '一時保存' ? '調査内容を修正（写真はそのまま）' : '調査項目だけ入力（内業）') + '</button>' +
     '<button class="move" type="button" data-ms="' + p[0] + '">📍 位置を移動</button>' +
-    (p[5] === '新規' ? '<button class="repl" type="button" data-ms="' + p[0] + '">🔁 近くの黒い点（17000台帳）に置き換え</button>' : '') +
+    '' +   // v20.45：黒い点は触れない方針のため、新規の吹き出しの「黒い点に置き換え」ボタンは出さない（置き換えの入口を閉じた）
     (p[4] ? '<button class="reset" type="button" data-ms="' + p[0] + '">↩ 未調査に戻す</button>' : '') +
     '<a class="nav" href="https://www.google.com/maps/dir/?api=1&destination=' + curLat(p) + ',' + curLon(p) +
     '" target="_blank">Googleマップで経路</a></div>';
@@ -1630,6 +1630,7 @@ function chkSkip() { if (chkIdx + 1 < chkList.length) chkOpen(chkIdx + 1); else 
 // v20.42：画面まわりの整理（後藤さん指示）。①上部バーの社内向けボタン（✓チェック／最終チェック／パターン確認／納品）は端末版では表示しない（class="office"＋CSSで非表示。機能とパネルは残してある）。バーに残るのは検索・リスト・＋新規・現在地・更新。②端末版パネル（device.js の #dvBox）を右下から右上（上部バーの下）へ移し、右下のレイヤー選択コントロールと重ならないようにした（device.js ?v=20261210b）。
 // v20.43：社内向けボタンの表示条件を変更（後藤さん補足「社内ではいります」）。一律非表示ではなく、幅700px未満（スマホ＝現場）でのみ隠し、幅700px以上（タブレット・PC＝社内）では表示する条件付き表示にした（基本ルール display:none＋@media (min-width:700px) で display:block）。対象は class="office" の4ボタンのみで、機能・パネルは不変。
 // v20.44：丸の大きさと端末版パネルの調整（後藤さん指示「表示をもう少し小さく。17000対象の黒だけもう一回り大きく。タップがしづらい」「表示ボックスももう一回り小さく」）。調査ポイントの丸は半径7.5→6に縮小し、シンボル優先の当たり範囲も14px→12pxに追随。「17000 対象エリア」の黒い点だけ半径2.5→4に拡大し、取り込み登録の探索範囲も26px→30px（置き換え時と同じ）に広げてタップしやすくした。他の17000系（マスターと一致／予備（北側）／その他）は半径2.5のまま。端末版パネル（device.js #dvBox）はフォント・余白・ボタンを一回り小さくした（device.js ?v=20261210c）。色・レイヤ構成・件数・初期表示は不変。
+// v20.45：黒い点（17000 対象エリア）を触れないようにした（後藤さん指示「黒をさわれないように」）。地図クリックでの黒い点判定（取り込み登録の確認ダイアログ）を無効化し、新規の吹き出しの「近くの黒い点に置き換え」ボタンも出さないようにした。黒い点の表示（描画・初期表示ON・凡例）と調査ポイントの通常操作は不変。adoptBlack／置き換え一式の関数とサーバー側関数（adoptLedgerPoint／replaceWithLedger）は残してある。
 let G17 = null, g17Built = false, G17A = null, G17R = null, G17M = null, G17B = null, g17MatchKey = '';
 let G17PTS = [];   // 17000全点の {ms, ban, la, lo, area:'A'|'R'|'M'|'B'}（置き換え・取り込み登録のタップ判定用。タップ対象は 'A' のみ）
 // 調査マスターの「既存」行（p[5]が新規登録以外）の mslink→[緯度,経度] マップと、その集合を表すキー（DATA再読込時の再振り分け判定用）
@@ -1863,6 +1864,11 @@ function adoptBlack(pt) {
     .adoptLedgerPoint({ token: TOKEN, ms: pt.ms, ban: pt.ban, lat: pt.la, lon: pt.lo });
 }
 
+// v20.45：黒い点（17000 対象エリア）は触れないようにした（後藤さん指示「黒をさわれないように」）。
+// 地図クリックでの黒い点判定は行わない＝黒い点をタップしても取り込み登録の確認は開かず、何も起きない。
+// 表示（黒い点の描画・初期表示・凡例）はそのまま。adoptBlack／置き換え一式の関数とサーバー側関数
+// （adoptLedgerPoint／replaceWithLedger）は消さずに残してあるので、戻すときは下のハンドラを復活させる。
+/*
 // 地図クリックの振り分け（置き換えモード中は黒い点の選択、それ以外は黒い点の取り込み登録）
 map.on('click', e => {
   if (replMode) { replPick(e.latlng); return; }
@@ -1886,6 +1892,7 @@ map.on('click', e => {
   map.closePopup();   // シンボルのクリックが先に発火して吹き出しが開いている場合があるため、確認の前に閉じる
   adoptBlack(hit);
 });
+*/
 
 let ROADS = null;
 function decFlat(a) {
