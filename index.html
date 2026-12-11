@@ -457,7 +457,7 @@
 <script src="config.js"></script>
 <script src="device.js?v=20261211b"></script>
 <script>
-const VERSION = '端末版 v20.51';
+const VERSION = '端末版 v20.52';
 const PHOTO_MAX = 1280;   // 写真の長辺(px)。小さいほど送信が速い
 const PHOTO_Q = 0.8;     // JPEG画質
 const COLORS = [
@@ -524,9 +524,9 @@ base['地理院 淡色地図'].addTo(map);   // 端末版：保存できる地�
 // 予備レイヤー（調査ポイント予備・北側／17000予備・北側）は廃止。初期表示は調査ポイントと17000対象エリアの両方ON。
 const layer17A = L.layerGroup().addTo(map);   // 全役17000図形・対象エリア内（南・北統合、黒・表示のみ）：初期状態は表示
 const layer17M = L.layerGroup();   // 全役17000図形・対象エリア内で調査マスター既存行と一致（黒・参照用）：初期状態は非表示
-const layer17B = L.layerGroup();   // 全役17000図形・その他（ブルーグレー・参照用）：初期状態は非表示
 const layer = L.layerGroup().addTo(map);   // 調査ポイント（南・北統合）。初期状態は表示。表示はレイヤーコントロールで切り替える
-L.control.layers(base, { '調査ポイント': layer, '17000 対象エリア': layer17A, '17000 マスターと一致': layer17M, '17000 その他': layer17B }, { position: 'bottomright' }).addTo(map);
+// v20.52：「17000 その他」は削除した。レイヤーは調査ポイント／17000 対象エリア／17000 マスターと一致だけ。
+L.control.layers(base, { '調査ポイント': layer, '17000 対象エリア': layer17A, '17000 マスターと一致': layer17M }, { position: 'bottomright' }).addTo(map);
 map.on('popupopen', e => {
   const b = e.popup.getElement().querySelector('.shoot');
   if (b) b.addEventListener('click', () => openPanel(b.getAttribute('data-ms')));
@@ -638,9 +638,6 @@ function draw() {
     COLORS.map(lgRow).join('') +
     lgNewHead +
     NEW_COLORS.map(lgRowNew).join('') +
-    (map.hasLayer(layer17A) ? '<div><span class="dot" style="background:#000000"></span>17000 対象エリア（黒・表示のみ）　' + (G17A !== null ? G17A.toLocaleString() : '―') + '</div>' : '') +
-    (map.hasLayer(layer17M) ? '<div><span class="dot" style="background:#000000"></span>17000 マスターと一致　' + (G17M !== null ? G17M.toLocaleString() : '0') + '</div>' : '') +
-    (map.hasLayer(layer17B) ? '<div><span class="dot" style="background:#607d8b"></span>17000 その他　' + (G17B !== null ? G17B.toLocaleString() : (G17 ? G17.n.toLocaleString() : '17,311')) + '</div>' : '') +
     '<div style="font-size:10px;color:#888">撮影対応版 ' + VERSION + '</div>' +
     '<div class="who">ログイン：' + esc(DATA.me || '') + '<a href="#" onclick="doLogout();return false;">ログアウト</a></div>' +
     '</div>';
@@ -1716,8 +1713,13 @@ function chkSkip() { if (chkIdx + 1 < chkList.length) chkOpen(chkIdx + 1); else 
 // 凡例の数量は統合後の全体（既存 南5,000＋北872＝5,872件）に対して数え、新規は数量対象外のまま。
 // 新規削除モード（v20.49）は北側の新規にも使える。初期表示は調査ポイントと17000対象エリアの両方ON。
 // データそのものは変更していない（表示と集計の統合のみ）。送信自動再開（v20.46）・ログインつなぎ直し（v20.47）・DB名/スキーマは不変。
-let G17 = null, g17Built = false, G17A = null, G17M = null, G17B = null, g17MatchKey = '';
-let G17PTS = [];   // 17000全点の {ms, ban, la, lo, area:'A'|'M'|'B'}（置き換え・取り込み登録のタップ判定用。タップ対象は 'A' のみ）
+// v20.52：17000関係の凡例・数量表示を外し、「17000 その他」レイヤーを削除した（後藤さん指示）。
+// g17000.json は対象エリア内の6,904点（対象エリア1,904点＋マスターと一致5,000点）だけに絞り、
+// エリア外10,407点は読み込み・描画・保持の対象から外して軽くした。凡例は調査ポイントだけ。
+// レイヤーは調査ポイント／17000 対象エリア／17000 マスターと一致のまま。黒は表示のみ・タップ無効。
+// 初期表示は調査ポイントと17000対象エリアの両方ON。色分け・新規削除・送信自動再開・ログインつなぎ直し・DB名/スキーマは不変。
+let G17 = null, g17Built = false, g17MatchKey = '';
+let G17PTS = [];   // 対象エリア内の17000点 {ms, ban, la, lo, area:'A'|'M'}（置き換え・取り込み登録のタップ判定用。タップ対象は 'A' のみ）
 // 調査マスターの「既存」行（p[5]が新規登録以外）の mslink→[緯度,経度] マップと、その集合を表すキー（DATA再読込時の再振り分け判定用）
 function g17MatchSrc() {
   const map = {};
@@ -1739,11 +1741,20 @@ function inArea17(la, lo) { return inPoly17(AREA17, la, lo) || inPoly17(AREA17N,
 function loadG17000() {
   if (G17) { buildG17000(); return; }
   const handle = t => {
-    try { localStorage.setItem('futaG17000', t); } catch (e) {}
-    try { G17 = JSON.parse(t); } catch (e) { return; }
+    let d;
+    try { d = JSON.parse(t); } catch (e) { return; }
+    // v20.52：対象エリア内だけに絞った新しいデータだけを端末に保存する。旧キャッシュ（全17,311点）は使わない。
+    try {
+      localStorage.removeItem('futaG17000');
+      if (d && d.n === 6904) localStorage.setItem('futaG17000v52', t);
+    } catch (e) {}
+    G17 = d;
     buildG17000();
   };
-  try { const c = localStorage.getItem('futaG17000'); if (c) { G17 = JSON.parse(c); buildG17000(); } } catch (e) {}
+  try {
+    const c = localStorage.getItem('futaG17000v52');
+    if (c) { const d = JSON.parse(c); if (d && d.n === 6904) { G17 = d; buildG17000(); } }
+  } catch (e) {}
   fetch('g17000.json').then(r => { if (!r.ok) throw 0; return r.text(); }).then(handle)
     .catch(() => { fetch('https://geo8agoto-lab.github.io/futa-survey/g17000.json').then(r => { if (!r.ok) throw 0; return r.text(); }).then(handle).catch(() => {}); });
 }
@@ -1757,9 +1768,8 @@ function paintG17000() {
   const mss = []; let s = 0;            // リンクキー mslink（差分を戻した値）
   for (let i = 0; i < G17.ms.length; i++) { s += G17.ms[i]; mss.push(s); }
   const src = g17MatchSrc(); g17MatchKey = src.key;
-  layer17A.clearLayers(); layer17M.clearLayers(); layer17B.clearLayers();
+  layer17A.clearLayers(); layer17M.clearLayers();
   G17PTS = [];
-  let na = 0, nm = 0, nb = 0;
   for (let i = 0; i < G17.n; i++) {
     const la = pts[2 * i], lo = pts[2 * i + 1];
     // ロック：interactive:false＋pane の pointerEvents:none で、タップしても何も起きずイベントは下の調査ポイントへ抜ける
@@ -1769,21 +1779,14 @@ function paintG17000() {
       if (mp && Math.hypot((la - mp[0]) * 111320, (lo - mp[1]) * 111320 * Math.cos(la * Math.PI / 180)) <= 10) {
         L.circleMarker([la, lo], { renderer: renderer17, interactive: false, radius: 2.5, color: '#000000', weight: 1, fillColor: '#000000', fillOpacity: 0.9 }).addTo(layer17M);
         G17PTS.push({ ms: mss[i], ban: (G17.b || [])[i] || '', la: la, lo: lo, area: 'M' });
-        nm++;
       } else {
         // v20.51：北側の黒も対象エリアに統合（南・北を分けず黒・表示のみ・タップ無効）
         L.circleMarker([la, lo], { renderer: renderer17Top, interactive: false, radius: 4, color: '#000000', weight: 1, fillColor: '#000000', fillOpacity: 0.9 }).addTo(layer17A);
         G17PTS.push({ ms: mss[i], ban: (G17.b || [])[i] || '', la: la, lo: lo, area: 'A' });
-        na++;
       }
-    } else {
-      L.circleMarker([la, lo], { renderer: renderer17, interactive: false, radius: 2.5, color: '#607d8b', weight: 1, fillColor: '#607d8b', fillOpacity: 0.9 }).addTo(layer17B);
-      G17PTS.push({ ms: mss[i], ban: (G17.b || [])[i] || '', la: la, lo: lo, area: 'B' });
-      nb++;
     }
+    // v20.52：対象エリア外（旧「17000 その他」）は描画も保持もしない。新しい g17000.json には含まれていない。
   }
-  G17A = na; G17M = nm; G17B = nb;
-  msg('17000 対象エリア ' + na.toLocaleString() + '点／マスターと一致 ' + nm.toLocaleString() + '点／その他 ' + nb.toLocaleString() + '点', 2500);
   if (DATA) draw();
 }
 // DATA（マスター）の再読込で既存行の集合が変わったら、振り分けをやり直す
@@ -1791,13 +1794,12 @@ function refreshG17000() {
   if (!G17 || !g17Built) return;
   if (g17MatchSrc().key !== g17MatchKey) paintG17000();
 }
-map.on('overlayadd', e => { if (e.layer === layer17A || e.layer === layer17M || e.layer === layer17B) loadG17000(); });
+map.on('overlayadd', e => { if (e.layer === layer17A || e.layer === layer17M) loadG17000(); });
 if (map.hasLayer(layer17A)) loadG17000();   // v20.39：対象エリアは初期表示のため、最初から読み込んでおく（初期の addTo はコントロール生成前で overlayadd を取りこぼすため、ここで明示的に読む）
-map.on('overlayremove', e => { if ((e.layer === layer17A || e.layer === layer17M || e.layer === layer17B) && DATA) draw(); });
 
 // ---------- 黒い点（17000 対象エリア）のタップ判定 ----------
 // pane はロックしたまま（pointerEvents:none）、地図クリックの座標から一番近い「対象エリア」の点を探す。
-// 「マスターと一致」「その他」の点は対象にしない（ロックのまま）。
+// 「マスターと一致」の点は対象にしない（ロックのまま）。
 function nearest17A(latlng, maxPx) {
   const cp = map.latLngToContainerPoint(latlng);
   let best = null, bd = maxPx || 26;
