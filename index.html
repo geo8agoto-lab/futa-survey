@@ -40,6 +40,13 @@
   /* ---- 入力ウィザード ---- */
   #warn { position: fixed; inset: 0; z-index: 4000; background: rgba(0,0,0,.45); display: none; align-items: center; justify-content: center; }
   #warn.open { display: flex; }
+  #delConfirm { position: fixed; inset: 0; z-index: 4100; background: rgba(0,0,0,.45); display: none; align-items: center; justify-content: center; }
+  #delConfirm.open { display: flex; }
+  #undoBar { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); z-index: 4200; background: #333; color: #fff;
+             padding: 10px 14px; border-radius: 8px; font-size: 15px; display: none; align-items: center; gap: 12px;
+             box-shadow: 0 4px 16px rgba(0,0,0,.35); max-width: 92vw; }
+  #undoBar.open { display: flex; }
+  #undoBar button { padding: 9px 16px; border: 0; border-radius: 6px; background: #fff; color: #c62828; font-size: 15px; font-weight: bold; white-space: nowrap; }
   .wbox { background: #fff; border-radius: 12px; padding: 20px; width: min(440px, 90vw); }
   .wbox button { padding: 14px; font-size: 16px; border: 0; border-radius: 8px; }
   .req { display: inline-block; font-size: 11px; color: #fff; background: #c62828; border-radius: 3px; padding: 1px 5px; vertical-align: 2px; }
@@ -454,10 +461,26 @@
   </div>
 </div>
 
+<div id="delConfirm">
+  <div class="wbox">
+    <div style="font-size:18px;font-weight:bold;color:#c62828;margin-bottom:8px">新規登録を削除しますか？</div>
+    <div id="delConfirmText" style="font-size:15px;line-height:1.7;white-space:pre-line"></div>
+    <div style="display:flex;gap:8px;margin-top:16px">
+      <button type="button" onclick="delConfirmCancel()" style="flex:1;background:#eee">キャンセル</button>
+      <button type="button" onclick="delConfirmOk()" style="flex:1;background:#c62828;color:#fff;font-weight:bold">削除する</button>
+    </div>
+  </div>
+</div>
+
+<div id="undoBar">
+  <span id="undoText"></span>
+  <button type="button" onclick="undoDeleteNow()">取り消す</button>
+</div>
+
 <script src="config.js"></script>
-<script src="device.js?v=20261211b"></script>
+<script src="device.js?v=20261211c"></script>
 <script>
-const VERSION = '端末版 v20.52';
+const VERSION = '端末版 v20.53';
 const PHOTO_MAX = 1280;   // 写真の長辺(px)。小さいほど送信が速い
 const PHOTO_Q = 0.8;     // JPEG画質
 const COLORS = [
@@ -643,6 +666,51 @@ function draw() {
     '</div>';
 }
 
+// ---------- 新規削除の確認（キャンセル付き）と、削除直後の取り消し ----------
+// 確認ダイアログには「キャンセル」をはっきり出し、押したら何も消さずに閉じる。
+// 削除した直後は30秒間「取り消す」を出し、押すと点・写真・送信待ちを元に戻す
+// （その間、サーバーへの削除送信は端末側で保留される）。
+let delConfirmCb = null;
+function askDeleteConfirm(text, onOk) {
+  delConfirmCb = onOk;
+  $('delConfirmText').textContent = text;
+  $('delConfirm').classList.add('open');
+}
+function delConfirmCancel() {
+  delConfirmCb = null;
+  $('delConfirm').classList.remove('open');
+  msg('削除をキャンセルしました（何も消えていません）', 2500);
+}
+function delConfirmOk() {
+  const cb = delConfirmCb; delConfirmCb = null;
+  $('delConfirm').classList.remove('open');
+  if (cb) cb();
+}
+let undoTimer = null;
+function showUndoBar(ms, remainMs) {
+  $('undoText').textContent = '新規登録（リンクキー ' + ms + '）を削除しました。間違えたら30秒以内に取り消せます';
+  $('undoBar').classList.add('open');
+  clearTimeout(undoTimer);
+  undoTimer = setTimeout(hideUndoBar, remainMs || 30000);
+}
+function hideUndoBar() { clearTimeout(undoTimer); $('undoBar').classList.remove('open'); }
+function undoDeleteNow() {
+  hideUndoBar();
+  msg('削除を取り消しています…');
+  google.script.run
+    .withSuccessHandler(r => {
+      if (r && r.pt && DATA && !DATA.pts.some(q => String(q[0]) === String(r.pt[0]))) {
+        r.pt[0] = String(r.pt[0]); if (!r.pt[13]) r.pt[13] = {};
+        DATA.pts.push(r.pt);
+      }
+      draw();
+      if ($('chk').classList.contains('open')) renderChkList();
+      msg('削除を取り消しました（元に戻しました）', 3500);
+    })
+    .withFailureHandler(e => { msg('取り消せませんでした：' + ((e && e.message) || e), 7000); })
+    .undoDelete(TOKEN);
+}
+
 // ---------- 新規削除モード（社内作業） ----------
 // 社内向けボタン「新規削除」で入り、新規ポイントをクリックすると確認してから写真ごと削除する。
 // 削除はサーバー deletePoint（マスター行削除・写真はドライブのゴミ箱・調査履歴に記録）。既存（南・北統合）は消せない。
@@ -677,26 +745,29 @@ function deleteNewPoint(p) {
   if (delBusy) return;
   if (!p || p[5] !== '新規') { msg('削除できるのは新規登録だけです（既存の調査ポイントは消えません）', 3000); return; }
   const nPh = photoCountOf(p);
-  if (!confirm('この新規登録を削除しますか？\n\n' +
+  const ms = String(p[0]);
+  askDeleteConfirm(
     '・人孔番号：' + (banOf(p) || '（人孔番号なし）') + '\n' +
     '・リンクキー：' + p[0] + '\n' +
     '・状況：' + (p[4] || '未調査') + (svOf(p, '_worker') ? '（調査者 ' + svOf(p, '_worker') + '）' : '') + '\n' +
     '・写真：' + nPh + '枚（ドライブのゴミ箱へ移り、30日以内なら戻せます）\n\n' +
-    '調査の内容も消えます。削除すると元に戻せません（削除の記録は調査履歴に残ります）。')) return;
-  delBusy = true;
-  const ms = String(p[0]);
-  msg('削除しています…');
-  google.script.run
-    .withSuccessHandler(() => {
-      delBusy = false;
-      const i = DATA.pts.findIndex(q => String(q[0]) === ms);
-      if (i >= 0) DATA.pts.splice(i, 1);
-      try { map.closePopup(); } catch (e) {}
-      draw();
-      msg('新規登録（リンクキー ' + ms + '）を写真ごと削除しました', 3000);
-    })
-    .withFailureHandler(e => { delBusy = false; msg('削除できませんでした：' + ((e && e.message) || e), 5000); })
-    .deletePoint(ms, TOKEN);
+    '調査の内容も消えます。間違えたら削除後30秒以内は「取り消す」で元に戻せます（削除の記録は調査履歴に残ります）。',
+    () => {
+      delBusy = true;
+      msg('削除しています…');
+      google.script.run
+        .withSuccessHandler(r => {
+          delBusy = false;
+          const i = DATA.pts.findIndex(q => String(q[0]) === ms);
+          if (i >= 0) DATA.pts.splice(i, 1);
+          try { map.closePopup(); } catch (e) {}
+          draw();
+          msg('', 1);
+          showUndoBar(ms, r && r.undoMs);
+        })
+        .withFailureHandler(e => { delBusy = false; msg('削除できませんでした：' + ((e && e.message) || e), 5000); })
+        .deletePoint(ms, TOKEN);
+    });
 }
 
 // ---------- ログイン ----------
@@ -772,9 +843,20 @@ function load() {
       // 口径の案内（φ300は実直径を計測して記録する）
       const kf2 = SV.find(f => f.key === 'koukei');
       if (kf2 && !kf2.hint) kf2.hint = '台帳が小型以外で蓋がφ300の場合は、受枠を除いた蓋の実直径を計測して記録してください（口径は300のまま、実直径は口径枝番で記録）';
+      // 蓋口径コード 08「1000×1000」を追加する（後藤さん指示）。選択すると備考に「蓋寸法は1000×1000」が自動で入る
+      if (kf2 && !kf2.opts.some(o => o[0] === '08')) {
+        const kix = kf2.opts.findIndex(o => o[0] === '99');
+        if (kix >= 0) kf2.opts.splice(kix, 0, ['08', '08：1000×1000']); else kf2.opts.push(['08', '08：1000×1000']);
+      }
+      if (DATA.codes && DATA.codes.koukei && !DATA.codes.koukei['08']) DATA.codes.koukei['08'] = '1000×1000';
       draw();
       refreshG17000();
       msg('最新の状況を表示しました', 1500);
+      // 削除直後にページを開き直した場合も、取り消し可能時間内なら「取り消す」を出し直す
+      google.script.run
+        .withSuccessHandler(r => { if (r && r.ms) showUndoBar(r.ms, r.remainMs); })
+        .withFailureHandler(() => {})
+        .getLastDelete(TOKEN);
       if (first) {
         const v = savedView();
         if (v) map.setView([v.lat, v.lng], v.z, { animate: false });
@@ -1071,7 +1153,24 @@ map.on('click', e => {
   applyMove(e.latlng.lat, e.latlng.lng, '地図で指定');
 });
 
+// 蓋口径 08「1000×1000」を選んだら備考に「蓋寸法は1000×1000」を自動で入れる（後藤さん指示）。
+// 他のコメントがあれば「、」で区切って並べ、同じ文は二重に入れない。
+// 08以外に変更したら自動で入れた文だけを取り除き、手で書いたコメントは残す。
+const KOUKEI08_MEMO = '蓋寸法は1000×1000';
+function memoWithKoukei08(memo, on) {
+  const parts = String(memo || '').split('、').map(x => x.trim()).filter(Boolean);
+  const has = parts.indexOf(KOUKEI08_MEMO) >= 0;
+  if (on && !has) parts.push(KOUKEI08_MEMO);
+  return parts.filter(x => on || x !== KOUKEI08_MEMO).join('、');
+}
+function syncKoukeiMemo(selId, memoId) {
+  const sel = $(selId), memo = $(memoId);
+  if (!sel || !memo) return;
+  const next = memoWithKoukei08(memo.value, sel.value === '08');
+  if (next !== memo.value) memo.value = next;
+}
 function svChange() {
+  syncKoukeiMemo('S_koukei', 'pMemo');
   applyRules();
   const miss = missingReq();
   SV.forEach(f => { const d = $('F_' + f.key); if (d) d.classList.toggle('miss', miss.indexOf(f.name) >= 0); });
@@ -1620,7 +1719,7 @@ function buildChkForm(p) {
     const orig = codeName(f.key, String(((p[6] || {})[f.key]) == null ? '' : p[6][f.key]));
     const opts = '<option value="">（未選択）</option>' + f.opts.map(o => '<option value="' + esc(o[0]) + '">' + esc(o[1]) + '</option>').join('');
     return '<div class="fld"><div class="lbl"><span>' + esc(f.name) + '</span><span class="orig">台帳：' + esc(orig) + '</span></div>' +
-      '<select id="C_' + f.key + '"' + (f.key === 'type' ? ' onchange="typeHintChk(chkPt)"' : '') + '>' + opts + '</select>' +
+      '<select id="C_' + f.key + '"' + (f.key === 'type' ? ' onchange="typeHintChk(chkPt)"' : f.key === 'koukei' ? ' onchange="syncKoukeiMemo(\'C_koukei\',\'cdMemo\')"' : '') + '>' + opts + '</select>' +
       (f.other ? '<input type="text" class="other" id="CO_' + f.key + '" placeholder="その他の内容を記入" style="display:block;width:100%;margin-top:6px;box-sizing:border-box">' : '') +
       (f.key === 'doro_syu' ? '<div id="cdHintDoro" style="display:none;background:#e8f5e9;border:1.5px solid #43a047;border-radius:8px;padding:8px 10px;margin-top:8px;font-size:13px"></div>' : '') +
       (f.key === 'type' ? '<div id="cdHintType" style="display:none;background:#fff8e1;border:1.5px solid #f9a825;border-radius:8px;padding:8px 10px;margin-top:8px;font-size:13px"></div>' +
@@ -1718,6 +1817,15 @@ function chkSkip() { if (chkIdx + 1 < chkList.length) chkOpen(chkIdx + 1); else 
 // エリア外10,407点は読み込み・描画・保持の対象から外して軽くした。凡例は調査ポイントだけ。
 // レイヤーは調査ポイント／17000 対象エリア／17000 マスターと一致のまま。黒は表示のみ・タップ無効。
 // 初期表示は調査ポイントと17000対象エリアの両方ON。色分け・新規削除・送信自動再開・ログインつなぎ直し・DB名/スキーマは不変。
+// v20.53：新規削除に間違いのときのキャンセルを付けた（後藤さん指示「新規削除は間違いの時のキャンセルをつけて」）。
+// 削除確認は「キャンセル／削除する」のダイアログにし、キャンセルでは何も消えない。削除した直後は30秒間
+// 「取り消す」を表示し、押すと点・写真・送信待ちを元に戻す。その間サーバーへの削除送信は保留するので、
+// 電波がないときの削除待ちも取り消せる。ページを開き直しても時間内なら「取り消す」を出し直す。
+// 既存5,872件は削除不可のまま。色分け・北側統合・17000凡例なし・黒タップ無効・送信自動再開・
+// ログインつなぎ直し・DB名/スキーマは不変。データは自動では1件も消していない。
+// あわせて蓋口径コード 08「1000×1000」を追加した（後藤さん指示）。選択すると備考（調査メモ／社内チェックの備考）に
+// 「蓋寸法は1000×1000」が自動で入り、他のコメントとは「、」で区切って並ぶ（二重には入らない）。
+// 08以外に変更すると自動で入れた文だけを取り除く。備考は保存・送信データ（memo）にそのまま入る。
 let G17 = null, g17Built = false, g17MatchKey = '';
 let G17PTS = [];   // 対象エリア内の17000点 {ms, ban, la, lo, area:'A'|'M'}（置き換え・取り込み登録のタップ判定用。タップ対象は 'A' のみ）
 // 調査マスターの「既存」行（p[5]が新規登録以外）の mslink→[緯度,経度] マップと、その集合を表すキー（DATA再読込時の再振り分け判定用）
@@ -2461,21 +2569,25 @@ function chkDelete() {
   if (chkDeleting) return;
   const p = DATA.pts.find(q => String(q[0]) === String(chkCur));
   if (!p || p[5] !== '新規') { msg('削除できるのは新規登録だけです', 2500); return; }
-  if (!confirm('新規登録（リンクキー ' + chkCur + '）を削除しますか？\n\n・社内で不要と判断した新規登録だけを消す機能です\n・調査の内容も消えます（写真はドライブのゴミ箱へ移り、30日以内なら戻せます）\n・削除すると元に戻せません')) return;
-  chkDeleting = true;
   const ms = String(chkCur);
-  const nx = chkNextIdx();
-  google.script.run
-    .withSuccessHandler(() => {
-      chkDeleting = false;
-      const i = DATA.pts.findIndex(q => String(q[0]) === ms);
-      if (i >= 0) DATA.pts.splice(i, 1);
-      draw();
-      msg('削除しました', 2500);
-      if (nx) chkOpen(nx); else renderChkList();
-    })
-    .withFailureHandler(e => { chkDeleting = false; msg('削除できませんでした：' + ((e && e.message) || e), 4500); })
-    .deletePoint(ms, TOKEN);
+  askDeleteConfirm(
+    '新規登録（リンクキー ' + chkCur + '）を削除します。\n\n・社内で不要と判断した新規登録だけを消す機能です\n・調査の内容も消えます（写真はドライブのゴミ箱へ移り、30日以内なら戻せます）\n・間違えたら削除後30秒以内は「取り消す」で元に戻せます',
+    () => {
+      chkDeleting = true;
+      const nx = chkNextIdx();
+      google.script.run
+        .withSuccessHandler(r => {
+          chkDeleting = false;
+          const i = DATA.pts.findIndex(q => String(q[0]) === ms);
+          if (i >= 0) DATA.pts.splice(i, 1);
+          draw();
+          msg('', 1);
+          showUndoBar(ms, r && r.undoMs);
+          if (nx) chkOpen(nx); else renderChkList();
+        })
+        .withFailureHandler(e => { chkDeleting = false; msg('削除できませんでした：' + ((e && e.message) || e), 4500); })
+        .deletePoint(ms, TOKEN);
+    });
 }
 
 function chkMissing(v) {

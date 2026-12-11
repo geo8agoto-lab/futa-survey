@@ -100,7 +100,8 @@
   // data: サーバーの getMapData と同じ形（端末での入力を反映済み）
   // queue: まだドライブに送っていない操作（登録・一時保存・未調査に戻す）。写真もここに入る
   // tmap: 端末で新規登録した仮番号 → 採番されたリンクキー
-  const S = { data: null, queue: [], seq: 0, tmap: {}, me: '', ready: null, syncing: false };
+  const S = { data: null, queue: [], seq: 0, tmap: {}, me: '', ready: null, syncing: false, lastDelete: null };
+  const UNDO_HOLD_MS = 35000;   // 新規削除の取り消し可能時間（この間はサーバーへの削除送信を保留する）
   let readyOk = false;   // 端末の保存データを正しく読めたか（読めなかったときは上書き保存をしない）
   let readyP = null;
   // 端末の保存データを読み込む。一度失敗しても覚えたままにせず、ログインや保存のたびに読み直せるようにする
@@ -115,6 +116,7 @@
       S.seq = (await kget('seq')) || 0;
       S.tmap = (await kget('tmap')) || {};
       S.me = (await kget('me')) || '';
+      S.lastDelete = (await kget('lastDelete')) || null;   // 直前の新規削除の控え（取り消し用）
       readyOk = true;
       idbStatus('ok');
     })().catch(e => { readyP = null; throw e; });   // 失敗は覚えない。次に使うときにまた読み直す
@@ -125,7 +127,7 @@
     await ensureReady();   // まだ読めていなければ、ここで読み直してから保存する（未送信分を上書きで消さないため）
     // 未送信分（queue）と採番の対応（tmap）を先に保存する。送信の途中で止まっても、
     // 送れた分が二重に送られないよう「どこまで送れたか」を先に端末へ残すため
-    await kset('queue', S.queue); await kset('tmap', S.tmap); await kset('seq', S.seq); await kset('me', S.me || ''); await kset('data', S.data);
+    await kset('queue', S.queue); await kset('tmap', S.tmap); await kset('seq', S.seq); await kset('me', S.me || ''); await kset('data', S.data); await kset('lastDelete', S.lastDelete || null);
     badge();
   }
 
@@ -297,25 +299,77 @@
     },
 
     // 新規登録した蓋だけを削除する（既存の蓋は削除できない）
+    // 間違えたときに戻せるよう、点と取り除いた送信待ちの控えを残し、
+    // サーバーへの削除送信は取り消し可能時間（UNDO_HOLD_MS）の間、保留する
     async deletePoint(ms, token) {
       await ensureReady();
       ms = String(ms);
       const p = ptOf(ms);
       if (!p) throw new Error('リンクキー ' + ms + ' が端末のデータにありません');
       if (p[5] !== '新規') throw new Error('新規登録以外の蓋は削除できません');
-      // この蓋に関する送信待ち（新規登録そのものの送信待ちも含む）を取り除く
+      // この蓋に関する送信待ち（新規登録そのものの送信待ちも含む）を取り除く（控えに残して取り消しで戻す）
+      const removedOps = [];
       S.queue = S.queue.filter(o => {
-        if (o.fn === 'resetSurvey' || o.fn === 'deletePoint') return String(o.ms) !== ms;
-        if (o.fn === 'saveSurvey') return String((o.d && o.d.mslink) || '') !== ms && String(o.tmp || '') !== ms;
-        return true;
+        let keep = true;
+        if (o.fn === 'resetSurvey' || o.fn === 'deletePoint') keep = String(o.ms) !== ms;
+        else if (o.fn === 'saveSurvey') keep = String((o.d && o.d.mslink) || '') !== ms && String(o.tmp || '') !== ms;
+        if (!keep) removedOps.push(o);
+        return keep;
       });
       S.data.pts = S.data.pts.filter(q => String(q[0]) !== ms);
+      const snap = { at: Date.now(), ms: ms, p: p, removedOps: removedOps, deleteOpId: null, sent: false };
       if (!/^仮/.test(ms)) {
         // 送信済みの新規登録はサーバー側の行も消してもらう（失敗したとき戻せるよう、点の控えを持たせる）
-        S.queue.push({ id: ++S.seq, fn: 'deletePoint', at: nowIso(), ms: ms, p: p });
+        const op = { id: ++S.seq, fn: 'deletePoint', at: nowIso(), ms: ms, p: p, holdUntil: Date.now() + UNDO_HOLD_MS };
+        S.queue.push(op);
+        snap.deleteOpId = op.id;
       }
+      S.lastDelete = snap;
       await saveAll();
-      return { ok: true };
+      return { ok: true, ms: ms, undoMs: UNDO_HOLD_MS - 5000 };
+    },
+
+    // 直前の新規削除を取り消す（点・写真・送信待ちを元に戻す）
+    async undoDelete(token) {
+      await ensureReady();
+      const snap = S.lastDelete;
+      if (!snap) throw new Error('取り消せる削除がありません');
+      const ms = String(snap.ms);
+      const stillQueued = snap.deleteOpId != null && S.queue.some(o => o.id === snap.deleteOpId);
+      if (snap.sent || (snap.deleteOpId != null && !stillQueued)) {
+        // すでにサーバーへ削除が送られている場合は、サーバー側の復元（restorePoint）に頼る。
+        // サーバーがまだ対応していないときは、控えを残したままその旨を伝える（勝手に端末だけ戻さない）
+        try {
+          await api('restorePoint', [ms, snap.p, token]);
+        } catch (e) {
+          throw new Error('この削除はすでにドライブへ送られているため、端末だけでは戻せません。写真はドライブのゴミ箱に30日残っています（控えは端末に残してあります）');
+        }
+        if (S.data && !ptOf(ms)) S.data.pts.push(snap.p);
+        S.lastDelete = null;
+        await saveAll();
+        return { ok: true, ms: ms, restored: 'server', pt: snap.p };
+      }
+      // サーバーへ送る前なら、端末の中で完全に戻せる（削除待ちの取り消しも含む）
+      if (snap.deleteOpId != null) S.queue = S.queue.filter(o => o.id !== snap.deleteOpId);
+      if (snap.removedOps && snap.removedOps.length) {
+        S.queue = S.queue.concat(snap.removedOps).sort((a, b) => a.id - b.id);
+      }
+      if (S.data && !ptOf(ms)) S.data.pts.push(snap.p);
+      S.lastDelete = null;
+      await saveAll();
+      // 調査履歴に取り消しも残す（サーバー対応後。未対応・電波なしのときは黙って見送る）
+      if (token && navigator.onLine !== false) { try { api('logDeleteUndo', [ms, token]).catch(() => {}); } catch (e) {} }
+      return { ok: true, ms: ms, restored: 'local', pt: snap.p };
+    },
+
+    // ページを開き直した直後でも、取り消し可能時間内なら「取り消す」を出し直すための確認
+    async getLastDelete(token) {
+      await ensureReady();
+      const snap = S.lastDelete;
+      if (!snap || snap.sent) return null;
+      const remain = snap.at + UNDO_HOLD_MS - 5000 - Date.now();
+      if (remain <= 0) return null;
+      return { ms: String(snap.ms), remainMs: remain };
     },
 
     // 写真：端末で撮ったもの（L:…）は端末から、ドライブのものは電波があれば取り寄せる
@@ -409,12 +463,16 @@
     const localBefore = S.data;   // 取り込み直しで端末の変更が消えないよう、取り込み前の状態を覚えておく
     try { await kset('queueBackup', { at: new Date().toISOString(), queue: S.queue }); } catch (e) {}   // 更新前の未送信分を別名で控えておく
     let done = 0;
+    const deferred = [];   // 取り消し可能時間内の新規削除（今回は送らず、次回の更新で送る）
     const failed = [];        // エラーでスキップした分（端末に残して次回また送る）
     const failedWhy = [];
     try {
       while (S.queue.length) {
         const op = S.queue[0];
-        msg('ドライブに送信中… ' + (done + failed.length + 1) + '／' + total + '（画面を閉じないでください）');
+        if (op.fn === 'deletePoint' && op.holdUntil && Date.now() < op.holdUntil) {
+          S.queue.shift(); deferred.push(op); continue;   // 取り消せる間はサーバーへ送らない
+        }
+        msg('ドライブに送信中… ' + (done + failed.length + deferred.length + 1) + '／' + total + '（画面を閉じないでください）');
         try {
           if (op.fn === 'saveSurvey') {
             const d = Object.assign({}, op.d, { token: TOKEN });
@@ -438,7 +496,10 @@
           } else if (op.fn === 'deletePoint') {
             const ms = S.tmap[op.ms] || op.ms;
             if (!/^仮/.test(ms)) {
-              try { await api('deletePoint', [ms, TOKEN]); }
+              try {
+                await api('deletePoint', [ms, TOKEN]);
+                if (S.lastDelete && S.lastDelete.deleteOpId === op.id) S.lastDelete.sent = true;   // 送ったら取り消しはサーバー復元頼みになる
+              }
               catch (e) {
                 const m = String(e.message || e);
                 if (m.indexOf('不明な呼び出し') >= 0) {
@@ -463,6 +524,7 @@
         await saveAll();
       }
       // スキップした分は端末に残す（キューの先頭に戻す。次回の更新でまた送る）
+      if (deferred.length) S.queue = deferred.concat(S.queue);
       if (failed.length) S.queue = failed.filter(o => !o.dead).concat(S.queue);
       await saveAll();
       if (failed.length) {
@@ -476,6 +538,9 @@
       const r = await api('getMapData', [TOKEN]);
       const fresh = JSON.parse(r);
       fresh.pts.forEach(p => { p[0] = String(p[0]); });
+      // 削除待ち（取り消し保留中を含む）の点は、サーバーにまだ残っていても表示に戻さない
+      const delSet = new Set(S.queue.filter(o => o.fn === 'deletePoint').map(o => String(S.tmap[o.ms] || o.ms)));
+      if (delSet.size) fresh.pts = fresh.pts.filter(p => !delSet.has(String(p[0])));
       // 端末にだけ残っている変更（サーバーに届いていない分）があれば、取り込みで消さずに保持して送り直す
       let kept = 0;
       if (localBefore && localBefore.pts) {
@@ -506,9 +571,10 @@
       await saveAll();
       S.syncing = false; badge();
       load();
-      setTimeout(() => msg((done ? 'ドライブに更新しました（' + done + '件）' : '最新の状況を取り込みました') + (kept ? '。端末に残っていた' + kept + '件は保持しました（未送信にあります。もう一度「ドライブに更新」を押すと送ります）' : ''), kept ? 7000 : 3000), 400);
+      setTimeout(() => msg((done ? 'ドライブに更新しました（' + done + '件）' : '最新の状況を取り込みました') + (deferred.length ? '。新規削除' + deferred.length + '件は取り消し待ちのため、次回の「ドライブに更新」で送ります' : '') + (kept ? '。端末に残っていた' + kept + '件は保持しました（未送信にあります。もう一度「ドライブに更新」を押すと送ります）' : ''), (kept || deferred.length) ? 7000 : 3000), 400);
     } catch (e) {
       // ログイン切れなどで全体が止まったとき：スキップ分をキューに戻してから終わる
+      if (deferred.length) S.queue = deferred.concat(S.queue);
       if (failed.length) { S.queue = failed.filter(o => !o.dead).concat(S.queue); try { await saveAll(); } catch (x) {} }
       S.syncing = false; badge();
       const m = String(e.message || e);
