@@ -457,14 +457,13 @@
 <script src="config.js"></script>
 <script src="device.js?v=20261211b"></script>
 <script>
-const VERSION = '端末版 v20.49';
+const VERSION = '端末版 v20.50';
 const PHOTO_MAX = 1280;   // 写真の長辺(px)。小さいほど送信が速い
 const PHOTO_Q = 0.8;     // JPEG画質
 const COLORS = [
   ['未調査', '#dc2828', s => s === ''],
   ['一時保存', '#f59e0b', s => s === '一時保存'],
   ['最終一時保存（社内）', '#00acc1', s => false],
-  ['新規登録', '#1565c0', s => false],
   ['撮影完了', '#1e963c', s => s === '撮影完了'],
   ['完全完了', '#cfcfcf', s => s.indexOf('完全完了') === 0],
   ['不明あり', '#795548', s => s.indexOf('不明あり') === 0],
@@ -473,13 +472,30 @@ const COLORS = [
   ['確認不可・所在不明', '#787878', s => s.indexOf('確認不可') === 0 || s === '蓋が見当たらない'],
 ];
 const colorOf = s => (COLORS.find(c => c[2](s)) || COLORS[0])[1];
-// v20.48：色分けを当初の形に戻した。終わっている箇所は新規・既存を問わず「完全完了」（淡いグレー）、
-// 不明ありも新規・既存を問わず同じ茶色。新規のうち未完了のものだけ青（新規登録）で見分けられる。
-const colOfPoint = p => (p[4] === '一時保存' && p[11] && p[11].hold) ? '#00acc1'
-  : String(p[4] || '').indexOf('完全完了') === 0 ? '#cfcfcf'
-  : String(p[4] || '').indexOf('不明あり') === 0 ? '#795548'
-  : (p[5] === '新規' && p[4] !== '一時保存') ? '#1565c0'
-  : colorOf(p[4]);
+// v20.50：既存5,000件と新規を全ての状況で色分けする（後藤さん指示「5000と新規は全てにおいて色分けして欲しい」）。
+// 既存は COLORS のまま（未調査＝赤／一時保存＝橙／最終一時保存（社内）＝水色／撮影完了＝緑／
+// 完全完了＝淡いグレー／不明あり＝茶色／要再調査＝紫／対象なし＝濃いスレート／確認不可＝灰色）。
+// 新規は下の NEW_COLORS で、どの状況でも既存と違う色にする。完全完了＝ピンク #f5a8c8・
+// 不明あり＝薄ピンク #f8bbd0 は v20.47以前の新規系の色に戻したもの。
+const NEW_COLORS = [
+  ['新規登録（未完了）', '#1565c0', s => s === '' || s === '撮影完了'],
+  ['新規・一時保存', '#ffd54f', s => s === '一時保存'],
+  ['新規・最終一時保存（社内）', '#80deea', s => false],
+  ['新規・完全完了', '#f5a8c8', s => s.indexOf('完全完了') === 0],
+  ['新規・不明あり', '#f8bbd0', s => s.indexOf('不明あり') === 0],
+  ['新規・要再調査', '#ce93d8', s => s.indexOf('要再調査') === 0],
+  ['新規・対象なし', '#b0bec5', s => s === '対象なし'],
+  ['新規・確認不可・所在不明', '#546e7a', s => s.indexOf('確認不可') === 0 || s === '蓋が見当たらない'],
+];
+const colOfPoint = p => {
+  const st = String(p[4] || '');
+  if (p[5] === '新規') {
+    if (st === '一時保存' && p[11] && p[11].hold) return '#80deea';
+    return (NEW_COLORS.find(c => c[2](st)) || NEW_COLORS[0])[1];
+  }
+  if (st === '一時保存' && p[11] && p[11].hold) return '#00acc1';
+  return colorOf(p[4]);
+};
 const $ = id => document.getElementById(id);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
@@ -600,8 +616,8 @@ function draw() {
   if (!window._roadsTried) { window._roadsTried = 1; loadRoads(); }
   layer.clearLayers(); layerN.clearLayers(); markers = {};
   const counts = {};   // 凡例の数量は調査ポイント5,000件（南側の既存）に対してだけ数える（v20.48）。新規と北側予備は含めない
-  // v20.49：新規ポイントは既存より後に描いて上に重ねる。完全完了（グレー）の新規も既存と重なったときに
-  // 見えなくならず、新規削除モードで地図画面からクリックして削除できるようにするため。色・件数は不変。
+  // v20.49：新規ポイントは既存より後に描いて上に重ねる。完全完了の新規も既存と重なったときに
+  // 見えなくならず、新規削除モードで地図画面からクリックして削除できるようにするため。
   const ptsDraw = DATA.pts.slice().sort((a, b) => (a[5] === '新規' ? 1 : 0) - (b[5] === '新規' ? 1 : 0));
   ptsDraw.forEach(p => {
     const north = northOfR21(p[2], p[3]);   // 国道21号より北は予備（北側）として別レイヤー・別枠で扱う
@@ -618,14 +634,19 @@ function draw() {
   });
   // v20.41：凡例を小型化し、「現場調査」と「社内」の2グループに分けてグループごとに折りたたみ可能にした（後藤さん指示）。
   // 社内グループには社内チェックで生じる状態（最終一時保存（社内）・要再調査）だけを入れ、初期状態は閉じる。色・件数の仕様は不変で、表示の整理のみ。
-  const lgRow = c => '<div><span class="dot" style="background:' + c[1] + '"></span>' + c[0] + (c[0] === '新規登録' ? '（数量の対象外）' : '　' + (counts[c[0]] || 0)) + '</div>';
+  const lgRow = c => '<div><span class="dot" style="background:' + c[1] + '"></span>' + c[0] + '　' + (counts[c[0]] || 0) + '</div>';
+  const lgRowNew = c => '<div><span class="dot" style="background:' + c[1] + '"></span>' + c[0] + '</div>';   // 新規は数量の対象外（凡例の数量は5,000件に対してだけ）
+  const lgNewHead = '<div style="font-size:10px;color:#888;margin-top:2px">新規（数量の対象外）</div>';
   const lgOffice = ['最終一時保存（社内）', '要再調査'];
+  const lgOfficeNew = ['新規・最終一時保存（社内）', '新規・要再調査'];
   $('legend').innerHTML =
     '<div class="lg-head" onclick="toggleLegendAll()">凡例<span class="lg-arw" id="lgArwAll">' + (lgOpen.all ? '▾' : '▸') + '</span></div>' +
     '<div id="lgBody" style="display:' + (lgOpen.all ? 'block' : 'none') + '">' +
     '<div class="lg-ghead" onclick="toggleLegendGroup(\'g\')">現場調査<span class="lg-arw" id="lgArwG">' + (lgOpen.g ? '▾' : '▸') + '</span></div>' +
     '<div id="lgG" style="display:' + (lgOpen.g ? 'block' : 'none') + '">' +
     COLORS.filter(c => lgOffice.indexOf(c[0]) < 0).map(lgRow).join('') +
+    lgNewHead +
+    NEW_COLORS.filter(c => lgOfficeNew.indexOf(c[0]) < 0).map(lgRowNew).join('') +
     (map.hasLayer(layer17A) ? '<div><span class="dot" style="background:#000000"></span>17000 対象エリア（黒・表示のみ）　' + (G17A !== null ? G17A.toLocaleString() : '―') + '</div>' : '') +
     (map.hasLayer(layer17R) ? '<div><span class="dot" style="background:#00695c"></span>17000 予備（北側）　' + (G17R !== null ? G17R.toLocaleString() : '0') + '</div>' : '') +
     (map.hasLayer(layer17M) ? '<div><span class="dot" style="background:#000000"></span>17000 マスターと一致　' + (G17M !== null ? G17M.toLocaleString() : '0') + '</div>' : '') +
@@ -634,6 +655,8 @@ function draw() {
     '<div class="lg-ghead" onclick="toggleLegendGroup(\'s\')">社内<span class="lg-arw" id="lgArwS">' + (lgOpen.s ? '▾' : '▸') + '</span></div>' +
     '<div id="lgS" style="display:' + (lgOpen.s ? 'block' : 'none') + '">' +
     COLORS.filter(c => lgOffice.indexOf(c[0]) >= 0).map(lgRow).join('') +
+    lgNewHead +
+    NEW_COLORS.filter(c => lgOfficeNew.indexOf(c[0]) >= 0).map(lgRowNew).join('') +
     '</div>' +
     '<div style="font-size:10px;color:#888">撮影対応版 ' + VERSION + '</div>' +
     '<div class="who">ログイン：' + esc(DATA.me || '') + '<a href="#" onclick="doLogout();return false;">ログアウト</a></div>' +
@@ -648,10 +671,10 @@ function toggleDelMode() {
   delMode = !delMode;
   const b = $('bDelNew');
   if (b) { b.textContent = delMode ? '新規削除中（押すと終了）' : '新規削除'; b.style.background = delMode ? '#7f0000' : '#c62828'; }
-  msg(delMode ? '新規削除モード：消したい新規ポイントをクリックしてください（完全完了のグレーも消せます。既存は消えません）' : '新規削除モードを終了しました', 3500);
+  msg(delMode ? '新規削除モード：消したい新規ポイントをクリックしてください（完全完了のピンクも消せます。既存は消えません）' : '新規削除モードを終了しました', 3500);
 }
 function photoCountOf(p) { const ph = p[12] || {}; return (ph.fukei ? 1 : 0) + (ph.futa ? 1 : 0); }
-// v20.49：新規削除モードでは状況を問わず新規を削除できる（完全完了のグレー・不明ありの茶色も含む）。
+// v20.49：新規削除モードでは状況を問わず新規を削除できる（完全完了・不明ありも含む。v20.50で新規はピンク／薄ピンク）。
 // 既存ポイントと重なって既存側がクリック判定を取った場合でも、クリック位置の近く（20px以内）に
 // 新規ポイントがあればそちらを優先して削除確認を開く。近くに新規がなければ従来どおり
 // 「削除できるのは新規登録だけです」と出す。削除自体は確認ダイアログでOKしたときだけ。
@@ -1701,6 +1724,7 @@ function chkSkip() { if (chkIdx + 1 < chkList.length) chkOpen(chkIdx + 1); else 
 // v20.47：起動・ログイン時に端末の保存場所（IndexedDB）へつながらず「端末の保存場所につながりませんでした」で止まる問題を修正（後藤さん指示「まだおかしい」。実機ログイン画面で発生）。device.js（?v=20261211b）で、開く処理に再試行（待ち時間を少しずつ長くして最大7回）と時間切れ判定を入れ、古いタブに握られている（blocked）場合も待って開き直す。起動時の読み込み失敗を覚えたままにせず、ログイン・保存のたびに読み直す。つなぎ直し中はログイン画面に「つないでいます…」と出し、だめな場合はタブを全部閉じて開き直す案内と「Webサイトデータは消さない」注意を日本語で出す。送信の自動再開（v20.46）、DB名・ストア名・スキーマ、黒い点タップ無効（v20.45）、データは不変。
 // v20.48：調査ポイント5,000件で確定したため当初の形に戻した（後藤さん指示）。色分けは完全完了・不明ありの新規細分化（淡いピンク等）をやめ、終わっている箇所は新規・既存を問わず完全完了（淡いグレー）／不明あり（茶色）。新規の未完了だけ青で表示し削除判断ができるようにした。凡例の数量は5,000件（南側の既存）に対してだけ数え、新規と北側予備は含めない。黒（17000対象エリア）は5,000件のエリア（南側）に表示のみでタップ無効（v20.45維持）。17000予備（北側）と調査ポイント予備（北側）は予備レイヤーのまま。社内向け「新規削除」ボタンを追加：新規ポイントをクリック→情報と写真枚数を確認→サーバー deletePoint でマスター行と写真（ゴミ箱）を削除し調査履歴に記録。既存は削除不可。自動では1件も消さない。送信自動再開（v20.46）・ログインつなぎ直し（v20.47）・DB名/スキーマは不変。
 // v20.49：新規削除モードで完全完了（グレー）の新規も地図画面からクリックして削除できるようにした（後藤さん指示「めだたなくてもわかるので画面から削除できるように」）。新規ポイントは既存より後に描いて上に重ね、削除モードのクリックではクリック位置の近く（20px以内）の新規を優先して削除確認を開く。状況（青・グレー・茶色）を問わず新規は削除でき、既存5,000件は従来どおり削除不可。削除は確認ダイアログでOKしたときだけ（サーバー deletePoint・写真はゴミ箱・調査履歴に記録）。色・凡例数量（5,000件だけ）・黒タップ無効・送信自動再開・ログインつなぎ直し・DB名/スキーマは不変。
+// v20.50：既存5,000件と新規を全ての状況で色分けした（後藤さん指示「5000と新規は全てにおいて色分けして欲しい」）。既存は従来どおり（未調査＝赤／一時保存＝橙／最終一時保存（社内）＝水色／撮影完了＝緑／完全完了＝淡いグレー／不明あり＝茶色／要再調査＝紫／対象なし＝濃いスレート／確認不可＝灰色）。新規は未完了＝青 #1565c0／一時保存＝明るい黄 #ffd54f／最終一時保存（社内）＝薄い水色 #80deea／完全完了＝ピンク #f5a8c8／不明あり＝薄ピンク #f8bbd0（ピンク系はv20.47以前の色に戻した）／要再調査＝薄紫 #ce93d8／対象なし＝薄いスレート #b0bec5／確認不可＝青灰色 #546e7a。凡例にも新規の色を並べたが、数量は5,000件に対してだけ（新規は数量の対象外）。新規削除モードで完全完了の新規も地図から削除できる仕組み（v20.49）・黒タップ無効・送信自動再開（v20.46）・ログインつなぎ直し（v20.47）・DB名/スキーマは不変。データは自動では1件も消していない。
 let G17 = null, g17Built = false, G17A = null, G17R = null, G17M = null, G17B = null, g17MatchKey = '';
 let G17PTS = [];   // 17000全点の {ms, ban, la, lo, area:'A'|'R'|'M'|'B'}（置き換え・取り込み登録のタップ判定用。タップ対象は 'A' のみ）
 // 調査マスターの「既存」行（p[5]が新規登録以外）の mslink→[緯度,経度] マップと、その集合を表すキー（DATA再読込時の再振り分け判定用）
