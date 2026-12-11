@@ -454,9 +454,9 @@
 </div>
 
 <script src="config.js"></script>
-<script src="device.js?v=20261211a"></script>
+<script src="device.js?v=20261211b"></script>
 <script>
-const VERSION = '端末版 v20.46';
+const VERSION = '端末版 v20.47';
 const PHOTO_MAX = 1280;   // 写真の長辺(px)。小さいほど送信が速い
 const PHOTO_Q = 0.8;     // JPEG画質
 const COLORS = [
@@ -650,14 +650,30 @@ function draw() {
 let TOKEN = store0('futaToken');
 function store0(k) { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } }
 function showLogin(m) {
-  $('login').classList.add('open'); $('lgMsg').textContent = m || '';
+  $('login').classList.add('open');
+  $('lgMsg').style.color = '#c62828'; $('lgMsg').textContent = m || '';
   try { $('lgId').value = localStorage.getItem('futaUser') || ''; } catch (e) {}
   setTimeout(() => ($('lgId').value ? $('lgPw') : $('lgId')).focus(), 100);
 }
 function needLogin(e) { return e && String(e.message || e).indexOf('LOGIN_REQUIRED') >= 0; }
+// 端末の保存場所へつなぎ直している間は、ログイン画面にその旨を出す（待てばよいことが分かるように）
+window.addEventListener('futa-idb-status', ev => {
+  if (!$('login').classList.contains('open') || !$('lgBtn').disabled) return;
+  const st = ev.detail && ev.detail.state;
+  if (st === 'connecting' || st === 'retry') {
+    $('lgMsg').style.color = '#555';
+    $('lgMsg').textContent = '端末の保存場所につないでいます…そのままお待ちください';
+  } else if (st === 'blocked') {
+    $('lgMsg').style.color = '#555';
+    $('lgMsg').textContent = 'ほかのタブが保存場所を使っています。少し待っています…そのままお待ちください';
+  } else if (st === 'ok' && $('lgMsg').textContent.indexOf('保存場所') >= 0) {
+    $('lgMsg').textContent = '';
+  }
+});
 function doLogin() {
   const id = $('lgId').value.trim(), pw = $('lgPw').value;
   $('lgBtn').disabled = true; $('lgBtn').textContent = 'ログイン中…';
+  $('lgMsg').style.color = '#555'; $('lgMsg').textContent = '';
   google.script.run
     .withSuccessHandler(r => {
       TOKEN = r.token;
@@ -669,7 +685,7 @@ function doLogin() {
     })
     .withFailureHandler(e => {
       $('lgBtn').disabled = false; $('lgBtn').textContent = 'ログイン';
-      $('lgMsg').textContent = e.message;
+      $('lgMsg').style.color = '#c62828'; $('lgMsg').textContent = e.message;
     })
     .login(id, pw);
 }
@@ -1632,6 +1648,7 @@ function chkSkip() { if (chkIdx + 1 < chkList.length) chkOpen(chkIdx + 1); else 
 // v20.44：丸の大きさと端末版パネルの調整（後藤さん指示「表示をもう少し小さく。17000対象の黒だけもう一回り大きく。タップがしづらい」「表示ボックスももう一回り小さく」）。調査ポイントの丸は半径7.5→6に縮小し、シンボル優先の当たり範囲も14px→12pxに追随。「17000 対象エリア」の黒い点だけ半径2.5→4に拡大し、取り込み登録の探索範囲も26px→30px（置き換え時と同じ）に広げてタップしやすくした。他の17000系（マスターと一致／予備（北側）／その他）は半径2.5のまま。端末版パネル（device.js #dvBox）はフォント・余白・ボタンを一回り小さくした（device.js ?v=20261210c）。色・レイヤ構成・件数・初期表示は不変。
 // v20.45：黒い点（17000 対象エリア）を触れないようにした（後藤さん指示「黒をさわれないように」）。地図クリックでの黒い点判定（取り込み登録の確認ダイアログ）を無効化し、新規の吹き出しの「近くの黒い点に置き換え」ボタンも出さないようにした。黒い点の表示（描画・初期表示ON・凡例）と調査ポイントの通常操作は不変。adoptBlack／置き換え一式の関数とサーバー側関数（adoptLedgerPoint／replaceWithLedger）は残してある。
 // v20.46：「ドライブに更新」の送信中に端末の保存場所（IndexedDB）との接続が切れても、自動でつなぎ直して未送信分の続きから送るようにした（後藤さん指示「直してください」。実機で1／51件送信後に Connection to Indexed Database server lost で停止した件）。device.js（?v=20261211a）で、接続切れエラーを検知してデータベースを開き直し、保存・読み込みを自動でやり直す。送信全体が止まった場合も最大3回まで自動で再開する。送れた分はキューから消えており、未送信分と採番の対応を先に保存するので二重登録にならない。エラー表示は日本語で、送信済み件数と残り件数が分かるようにした。DB名・ストア名・スキーマ、黒い点タップ無効（v20.45）、データは不変。
+// v20.47：起動・ログイン時に端末の保存場所（IndexedDB）へつながらず「端末の保存場所につながりませんでした」で止まる問題を修正（後藤さん指示「まだおかしい」。実機ログイン画面で発生）。device.js（?v=20261211b）で、開く処理に再試行（待ち時間を少しずつ長くして最大7回）と時間切れ判定を入れ、古いタブに握られている（blocked）場合も待って開き直す。起動時の読み込み失敗を覚えたままにせず、ログイン・保存のたびに読み直す。つなぎ直し中はログイン画面に「つないでいます…」と出し、だめな場合はタブを全部閉じて開き直す案内と「Webサイトデータは消さない」注意を日本語で出す。送信の自動再開（v20.46）、DB名・ストア名・スキーマ、黒い点タップ無効（v20.45）、データは不変。
 let G17 = null, g17Built = false, G17A = null, G17R = null, G17M = null, G17B = null, g17MatchKey = '';
 let G17PTS = [];   // 17000全点の {ms, ban, la, lo, area:'A'|'R'|'M'|'B'}（置き換え・取り込み登録のタップ判定用。タップ対象は 'A' のみ）
 // 調査マスターの「既存」行（p[5]が新規登録以外）の mslink→[緯度,経度] マップと、その集合を表すキー（DATA再読込時の再振り分け判定用）

@@ -8,21 +8,44 @@
   // ---------- 端末の中の保存場所（IndexedDB） ----------
   const DBN = 'futaDevice', ST = 'kv';
   let dbp = null;
+  // つなぎ直していることを画面側へ知らせる（ログイン画面で「つないでいます…」と出すため）
+  let idbStatusCb = null;
+  function idbStatus(state) {
+    try { if (idbStatusCb) idbStatusCb(state); } catch (e) {}
+    try {
+      if (typeof CustomEvent === 'function') window.dispatchEvent(new CustomEvent('futa-idb-status', { detail: { state: state } }));
+    } catch (e) {}
+  }
+  const IDB_OPEN_TIMEOUT = 8000;   // 開くのにこれ以上かかったら、いったん諦めて開き直す（古いタブに握られている場合など）
   function db() {
-    if (!dbp) dbp = new Promise((ok, ng) => {
-      const r = indexedDB.open(DBN, 1);
+    if (dbp) return dbp;
+    const p = new Promise((ok, ng) => {
+      let settled = false, blocked = false, r;
+      const fail = e => {
+        if (settled) return; settled = true; clearTimeout(tm);
+        if (dbp === p) dbp = null;   // 失敗した約束を覚えたままにしない（次回また開き直せるように）
+        ng(e && e.idb ? e : idbErr());
+      };
+      const tm = setTimeout(() => fail(idbErr()), IDB_OPEN_TIMEOUT);
+      try { r = indexedDB.open(DBN, 1); } catch (e) { fail(e); return; }
       r.onupgradeneeded = () => r.result.createObjectStore(ST);
+      // ほかのタブ（古いタブ）が保存場所を握っていて開けないとき。すぐには諦めず、少し待ってから開き直す
+      r.onblocked = () => { blocked = true; idbStatus('blocked'); };
       r.onsuccess = () => {
         const d = r.result;
+        if (settled) { try { d.close(); } catch (e) {} return; }   // 諦めたあとに開いた分は閉じておく
+        settled = true; clearTimeout(tm);
         // iPad（Safari）は、画面を離れたりメモリが圧迫されたりすると接続を勝手に切ることがある。
         // 切れたら覚えている接続を捨てて、次に使うときに開き直せるようにする
-        d.onclose = () => { dbp = null; };
-        d.onversionchange = () => { try { d.close(); } catch (e) {} dbp = null; };
+        d.onclose = () => { if (dbp === p) dbp = null; };
+        d.onversionchange = () => { try { d.close(); } catch (e) {} if (dbp === p) dbp = null; };
+        if (blocked) idbStatus('ok');
         ok(d);
       };
-      r.onerror = () => { dbp = null; ng(r.error); };   // 失敗した約束を覚えたままにしない（次回また開き直せるように）
+      r.onerror = () => fail(r.error);
     });
-    return dbp;
+    dbp = p;
+    return p;
   }
   // 端末の保存場所（IndexedDB）との接続が切れたときのエラーかどうか
   // iPad（Safari）では「Connection to Indexed Database server lost. Refresh the page to try again」になる
@@ -32,15 +55,24 @@
     if (e.name === 'InvalidStateError' || e.name === 'UnknownError' || e.name === 'AbortError') return true;
     return /closing|InvalidState|Connection to Indexed Database|Indexed Database server lost|database connection/i.test(String(e.message || e));
   }
-  function idbErr() { const x = new Error('端末の保存場所につながりませんでした'); x.idb = true; return x; }
-  const IDB_WAITS = [300, 800, 1500, 3000, 5000];   // つなぎ直すまでの待ち時間（少しずつ長くする）
+  // つながらなかったときは、次に何をすればよいかまで日本語で出す（未送信データが消える操作はさせない）
+  function idbErr() {
+    const x = new Error('端末の保存場所につながりませんでした。このページのタブを全部閉じて、開き直してください。'
+      + 'ブラウザの「Webサイトデータ」は消さないでください（未送信データが消えてしまいます）');
+    x.idb = true; return x;
+  }
+  const IDB_WAITS = [300, 800, 1500, 3000, 5000, 8000];   // つなぎ直すまでの待ち時間（少しずつ長くする）
   async function idbRetry(fn) {
     for (let i = 0; ; i++) {
-      try { return await fn(); }
-      catch (e) {
+      try {
+        const v = await fn();
+        if (i > 0) idbStatus('ok');
+        return v;
+      } catch (e) {
         if (!idbLost(e)) throw e;
-        if (i >= IDB_WAITS.length) throw idbErr();
+        if (i >= IDB_WAITS.length) { idbStatus('fail'); throw idbErr(); }
         dbp = null;   // 切れた接続を捨てて開き直す
+        idbStatus('retry');
         await new Promise(w => setTimeout(w, IDB_WAITS[i]));
       }
     }
@@ -70,18 +102,27 @@
   // tmap: 端末で新規登録した仮番号 → 採番されたリンクキー
   const S = { data: null, queue: [], seq: 0, tmap: {}, me: '', ready: null, syncing: false };
   let readyOk = false;   // 端末の保存データを正しく読めたか（読めなかったときは上書き保存をしない）
-  S.ready = (async () => {
-    try {
+  let readyP = null;
+  // 端末の保存データを読み込む。一度失敗しても覚えたままにせず、ログインや保存のたびに読み直せるようにする
+  // （起動時に接続が切れていただけで、その後ずっとログインできない行き止まりにしないため）
+  function ensureReady() {
+    if (readyOk) return Promise.resolve();
+    if (readyP) return readyP;
+    idbStatus('connecting');
+    readyP = (async () => {
       S.data = (await kget('data')) || null;
       S.queue = (await kget('queue')) || [];
       S.seq = (await kget('seq')) || 0;
       S.tmap = (await kget('tmap')) || {};
       S.me = (await kget('me')) || '';
       readyOk = true;
-    } catch (e) { alert('この端末に保存できません（プライベートブラウズでは使えません）。アプリを開き直してください'); }
-  })();
+      idbStatus('ok');
+    })().catch(e => { readyP = null; throw e; });   // 失敗は覚えない。次に使うときにまた読み直す
+    return readyP;
+  }
+  S.ready = ensureReady().catch(() => {});   // 起動時にも一度読んでおく（失敗しても、ログイン時に読み直す）
   async function saveAll() {
-    if (!readyOk) throw new Error('端末の保存データを読めなかったため、保存を中止しました。アプリを開き直してください');
+    await ensureReady();   // まだ読めていなければ、ここで読み直してから保存する（未送信分を上書きで消さないため）
     // 未送信分（queue）と採番の対応（tmap）を先に保存する。送信の途中で止まっても、
     // 送れた分が二重に送られないよう「どこまで送れたか」を先に端末へ残すため
     await kset('queue', S.queue); await kset('tmap', S.tmap); await kset('seq', S.seq); await kset('me', S.me || ''); await kset('data', S.data);
@@ -193,11 +234,11 @@
 
   // ---------- google.script.run の代わり（端末の中で処理） ----------
   const LOCAL = {
-    async login(id, pw) { await S.ready; const r = await api('login', [id, pw]); if (r && r.name) { S.me = r.name; await saveAll(); } return r; },
-    async logout(token) { try { await api('logout', [token]); } catch (e) {} S.me = ''; await saveAll(); return true; },
+    async login(id, pw) { await ensureReady(); const r = await api('login', [id, pw]); if (r && r.name) { S.me = r.name; await saveAll(); } return r; },
+    async logout(token) { try { await api('logout', [token]); } catch (e) {} S.me = ''; try { await saveAll(); } catch (e) {} return true; },
 
     async getMapData(token) {
-      await S.ready;
+      await ensureReady();
       if (S.data) {
         if (S.me && S.data.me !== S.me) { S.data.me = S.me; await saveAll(); }   // 端末に残っているデータは前にログインした人の名前のままなので差し替える
         return JSON.stringify(S.data);
@@ -212,7 +253,7 @@
     },
 
     async saveSurvey(d) {
-      await S.ready;
+      await ensureReady();
       if (!S.data) throw new Error('端末に人孔データがありません');
       const id = ++S.seq;
       const op = { id: id, fn: 'saveSurvey', at: nowIso(), d: copy(d) };
@@ -247,7 +288,7 @@
     },
 
     async resetSurvey(ms, token) {
-      await S.ready;
+      await ensureReady();
       const p = ptOf(ms);
       S.queue.push({ id: ++S.seq, fn: 'resetSurvey', at: nowIso(), ms: String(ms) });
       if (p) { p[4] = ''; p[11] = null; p[12] = {}; p[13] = {}; p[14] = 1; }
@@ -257,7 +298,7 @@
 
     // 新規登録した蓋だけを削除する（既存の蓋は削除できない）
     async deletePoint(ms, token) {
-      await S.ready;
+      await ensureReady();
       ms = String(ms);
       const p = ptOf(ms);
       if (!p) throw new Error('リンクキー ' + ms + ' が端末のデータにありません');
@@ -279,7 +320,7 @@
 
     // 写真：端末で撮ったもの（L:…）は端末から、ドライブのものは電波があれば取り寄せる
     async getPhotos(ids, token) {
-      await S.ready;
+      await ensureReady();
       const out = {}, remote = {};
       Object.keys(ids || {}).forEach(k => {
         const v = String(ids[k] || '');
@@ -295,7 +336,7 @@
 
     // 黒い点（17000台帳）をマスターに登録する：正式な行を作るのはサーバー側なので、電波のあるときに直接呼ぶ
     async adoptLedgerPoint(d) {
-      await S.ready;
+      await ensureReady();
       const r = await api('adoptLedgerPoint', [d]);
       if (r && r.pt && S.data) {   // 端末のデータにも入れておく（次に開いたときも残るように）
         const np = r.pt; np[0] = String(np[0]);
@@ -309,7 +350,7 @@
     // 新規登録を黒い点（17000台帳）へ置き換える：移行そのものはサーバー側で行うので、電波のあるときに直接呼ぶ
     // （端末にだけある新規登録や、まだ送っていない変更があるときは、先に「ドライブに更新」してもらう）
     async replaceWithLedger(d) {
-      await S.ready;
+      await ensureReady();
       if (!S.data) throw new Error('端末に人孔データがありません');
       let ms = String((d && d.newMs) || '');
       if (S.tmap[ms]) ms = S.tmap[ms];
@@ -361,7 +402,8 @@
     if (typeof cur !== 'undefined' && cur) { msg('入力中は更新できません（登録か一時保存をしてから）', 2500); return; }
     if (navigator.onLine === false) { msg('電波がありません。電波のある所で押してください', 2500); return; }
     if (!TOKEN) { showLogin('ドライブに送るには、ログインしてください'); return; }
-    await S.ready;
+    try { await ensureReady(); }
+    catch (e) { msg(e.message, 8000); return; }   // 保存場所につながらないときは、やり方を出して止まる（未送信分は端末に残っている）
     S.syncing = true; badge();
     const total = S.queue.length;
     const localBefore = S.data;   // 取り込み直しで端末の変更が消えないよう、取り込み前の状態を覚えておく
@@ -487,7 +529,7 @@
       }
       // 英語の生エラー文はそのまま出さず、日本語で何件送れて何件残っているか分かるようにする
       const jp = idbLost(e)
-        ? '端末の保存場所につながりませんでした。少し待ってから、もう一度「ドライブに更新」を押してください'
+        ? '端末の保存場所につながりませんでした。このページのタブを全部閉じて開き直してから、もう一度「ドライブに更新」を押してください。ブラウザの「Webサイトデータ」は消さないでください（未送信データが消えてしまいます）'
         : (/[ぁ-んァ-ヶ一-龠]/.test(m) ? m : '通信またはサーバーでエラーになりました。電波を確認して、もう一度「ドライブに更新」を押してください');
       msg('途中で止まりました（' + done + '／' + total + '件 送信済み。残り' + rest + '件は端末に残っています）。' + jp, 8000);
     }
@@ -594,5 +636,6 @@
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => { navigator.serviceWorker.register('sw.js').catch(() => {}); });
   }
-  window.futaDevice = { sync: sync, saveTiles: saveTiles, diagnose: diagnose, api: api, S: S };
+  window.futaDevice = { sync: sync, saveTiles: saveTiles, diagnose: diagnose, api: api, S: S,
+    ensureReady: ensureReady, onIdbStatus: cb => { idbStatusCb = cb; } };
 })();
