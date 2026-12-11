@@ -193,8 +193,9 @@
   .confirm td { padding: 8px 4px; border-bottom: 1px solid #eee; }
   .foot { display: flex; gap: 8px; padding: 10px 14px; border-top: 1px solid #ddd; background: #fff; }
   .foot button { flex: 1; padding: 15px; font-size: 17px; border: 0; border-radius: 8px; }
-  #bBack { background: #eee; flex: 0 0 24%; }
-  #bTemp { background: #fff3cd; color: #8a5a00; flex: 0 0 28%; font-size: 15px; }
+  #bBack { background: #eee; flex: 0 0 22%; }
+  #bTemp { background: #fff3cd; color: #8a5a00; flex: 0 0 26%; font-size: 15px; }
+  #bDel { background: #c62828; color: #fff; flex: 0 0 20%; }
   #bNext { background: #2e7d32; color: #fff; }
   #bNext:disabled { background: #9e9e9e; }
 
@@ -446,6 +447,7 @@
   <div class="foot">
     <button id="bBack" onclick="back()">戻る</button>
     <button id="bTemp" onclick="tempSave()">一時保存</button>
+    <button id="bDel" onclick="deleteFromPanel()" style="display:none">削除</button>
     <button id="bNext" onclick="next()">次へ</button>
   </div>
 </div>
@@ -480,7 +482,7 @@
 <script src="config.js"></script>
 <script src="device.js?v=20261211c"></script>
 <script>
-const VERSION = '端末版 v20.56';
+const VERSION = '端末版 v20.57';
 const PHOTO_MAX = 1280;   // 写真の長辺(px)。小さいほど送信が速い
 const PHOTO_Q = 0.8;     // JPEG画質
 const COLORS = [
@@ -754,7 +756,7 @@ function deleteNewPointAt(clickedP, latlng) {
   }
   deleteNewPoint(target || clickedP);
 }
-function deleteNewPoint(p) {
+function deleteNewPoint(p, onDone) {
   if (delBusy) return;
   if (!p || p[5] !== '新規') { msg('削除できるのは新規登録だけです（既存の調査ポイントは消えません）', 3000); return; }
   const nPh = photoCountOf(p);
@@ -777,10 +779,27 @@ function deleteNewPoint(p) {
           draw();
           msg('', 1);
           showUndoBar(ms, r && r.undoMs);
+          if (onDone) onDone();
         })
         .withFailureHandler(e => { delBusy = false; msg('削除できませんでした：' + ((e && e.message) || e), 5000); })
         .deletePoint(ms, TOKEN);
     });
+}
+// v20.57：新規登録画面の「削除」ボタン（戻る・一時保存・OKのボタン列）。
+// 保存済みの新規は今までと同じ確認ダイアログ＋削除後30秒の取り消しで消し、画面を閉じて地図に戻る。
+// まだ保存していない新規登録（cur[0]==='NEW'）は、確認の上で入力内容を破棄して画面を閉じる。
+function deleteFromPanel() {
+  if (!cur || !isNewPt() || delBusy) return;
+  if (cur[0] === 'NEW') {
+    const nPh = (shots.fukei ? 1 : 0) + (shots.futa ? 1 : 0);
+    askDeleteConfirm(
+      'まだ保存していない新規登録を破棄します。\n\n' +
+      '・入力した内容' + (nPh ? 'と撮影した写真' + nPh + '枚' : '') + 'は消えます\n' +
+      '・サーバーにはまだ何も登録されていません',
+      () => { closePanel(); msg('新規登録を破棄しました', 2500); });
+    return;
+  }
+  deleteNewPoint(cur, closePanel);
 }
 
 // ---------- ログイン ----------
@@ -1217,6 +1236,7 @@ function openPanel(ms, dr, opt) {
   opt = opt || {};
   cur = (typeof ms === 'object') ? ms : markers[ms].p;
   shots = { fukei: null, futa: null }; shotNew = { fukei: false, futa: false }; noPhoto = false; noTarget = false; newPos = null;
+  $('bDel').style.display = isNewPt() ? '' : 'none';   // v20.57：削除ボタンは新規ポイントの画面だけ（既存には出さない）
   $('pBan').textContent = isNewPt() ? (cur[0] === 'NEW' ? '新規登録' : '新規登録 ' + (banOf(cur) || '')) : (banOf(cur) || '（人孔番号なし）');
   $('pSub').textContent = cur[0] === 'NEW' ? 'リンクキー（mslink）は登録時に自動で採番' : 'リンクキー ' + cur[0] + '　現在：' + dispStatus(cur[4] || '未調査');
   if (cur[11] && cur[11].hold) { $('pHold').style.display = 'block'; $('pHold').innerHTML = '<b style="color:#00838f">最終一時保存（社内）</b>　備考：' + esc(cur[11].memo || '（なし）') + '<br>未入力：' + esc(((cur[11].missing || []).join('、')) || 'なし'); }
