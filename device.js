@@ -12,25 +12,57 @@
     if (!dbp) dbp = new Promise((ok, ng) => {
       const r = indexedDB.open(DBN, 1);
       r.onupgradeneeded = () => r.result.createObjectStore(ST);
-      r.onsuccess = () => ok(r.result);
-      r.onerror = () => ng(r.error);
+      r.onsuccess = () => {
+        const d = r.result;
+        // iPad（Safari）は、画面を離れたりメモリが圧迫されたりすると接続を勝手に切ることがある。
+        // 切れたら覚えている接続を捨てて、次に使うときに開き直せるようにする
+        d.onclose = () => { dbp = null; };
+        d.onversionchange = () => { try { d.close(); } catch (e) {} dbp = null; };
+        ok(d);
+      };
+      r.onerror = () => { dbp = null; ng(r.error); };   // 失敗した約束を覚えたままにしない（次回また開き直せるように）
     });
     return dbp;
   }
+  // 端末の保存場所（IndexedDB）との接続が切れたときのエラーかどうか
+  // iPad（Safari）では「Connection to Indexed Database server lost. Refresh the page to try again」になる
+  function idbLost(e) {
+    if (!e) return false;
+    if (e.idb) return true;
+    if (e.name === 'InvalidStateError' || e.name === 'UnknownError' || e.name === 'AbortError') return true;
+    return /closing|InvalidState|Connection to Indexed Database|Indexed Database server lost|database connection/i.test(String(e.message || e));
+  }
+  function idbErr() { const x = new Error('端末の保存場所につながりませんでした'); x.idb = true; return x; }
+  const IDB_WAITS = [300, 800, 1500, 3000, 5000];   // つなぎ直すまでの待ち時間（少しずつ長くする）
+  async function idbRetry(fn) {
+    for (let i = 0; ; i++) {
+      try { return await fn(); }
+      catch (e) {
+        if (!idbLost(e)) throw e;
+        if (i >= IDB_WAITS.length) throw idbErr();
+        dbp = null;   // 切れた接続を捨てて開き直す
+        await new Promise(w => setTimeout(w, IDB_WAITS[i]));
+      }
+    }
+  }
   async function kgetRaw(k) {
     const d = await db();
-    return new Promise((ok, ng) => { const q = d.transaction(ST).objectStore(ST).get(k); q.onsuccess = () => ok(q.result); q.onerror = () => ng(q.error); });
+    return new Promise((ok, ng) => {
+      const t = d.transaction(ST); const q = t.objectStore(ST).get(k);
+      q.onsuccess = () => ok(q.result); q.onerror = () => ng(q.error);
+      t.onabort = () => ng(t.error || new Error('transaction aborted'));
+    });
   }
-  async function kget(k) {   // 接続が閉じかけていたら、つなぎ直して1回だけやり直す
-    try { return await kgetRaw(k); } catch (e) { if (/closing|InvalidState/i.test(String(e && e.message || e))) { dbp = null; return await kgetRaw(k); } throw e; }
-  }
+  async function kget(k) { return idbRetry(() => kgetRaw(k)); }   // 接続が切れていたら、開き直して自動でやり直す
   async function ksetRaw(k, v) {
     const d = await db();
-    return new Promise((ok, ng) => { const t = d.transaction(ST, 'readwrite'); t.objectStore(ST).put(v, k); t.oncomplete = () => ok(); t.onerror = () => ng(t.error); });
+    return new Promise((ok, ng) => {
+      const t = d.transaction(ST, 'readwrite'); t.objectStore(ST).put(v, k);
+      t.oncomplete = () => ok(); t.onerror = () => ng(t.error);
+      t.onabort = () => ng(t.error || new Error('transaction aborted'));
+    });
   }
-  async function kset(k, v) {   // 接続が閉じかけていたら、つなぎ直して1回だけやり直す
-    try { return await ksetRaw(k, v); } catch (e) { if (/closing|InvalidState/i.test(String(e && e.message || e))) { dbp = null; return await ksetRaw(k, v); } throw e; }
-  }
+  async function kset(k, v) { return idbRetry(() => ksetRaw(k, v)); }   // 接続が切れていたら、開き直して自動でやり直す
   try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) {}
 
   // data: サーバーの getMapData と同じ形（端末での入力を反映済み）
@@ -46,11 +78,13 @@
       S.tmap = (await kget('tmap')) || {};
       S.me = (await kget('me')) || '';
       readyOk = true;
-    } catch (e) { alert('この端末に保存できません（プライベートブラウズでは使えません）：' + e.message); }
+    } catch (e) { alert('この端末に保存できません（プライベートブラウズでは使えません）。アプリを開き直してください'); }
   })();
   async function saveAll() {
     if (!readyOk) throw new Error('端末の保存データを読めなかったため、保存を中止しました。アプリを開き直してください');
-    await kset('data', S.data); await kset('queue', S.queue); await kset('seq', S.seq); await kset('tmap', S.tmap); await kset('me', S.me || '');
+    // 未送信分（queue）と採番の対応（tmap）を先に保存する。送信の途中で止まっても、
+    // 送れた分が二重に送られないよう「どこまで送れたか」を先に端末へ残すため
+    await kset('queue', S.queue); await kset('tmap', S.tmap); await kset('seq', S.seq); await kset('me', S.me || ''); await kset('data', S.data);
     badge();
   }
 
@@ -322,7 +356,7 @@
   } };
 
   // ---------- 「ドライブに更新」 ----------
-  async function sync() {
+  async function sync(autoRetry) {   // autoRetry：接続切れで自動再開した回数（ボタンから押したときは未指定）
     if (S.syncing) return;
     if (typeof cur !== 'undefined' && cur) { msg('入力中は更新できません（登録か一時保存をしてから）', 2500); return; }
     if (navigator.onLine === false) { msg('電波がありません。電波のある所で押してください', 2500); return; }
@@ -379,9 +413,10 @@
         } catch (e) {
           const m = String(e.message || e);
           if (m.indexOf('LOGIN_REQUIRED') >= 0) throw e;   // ログイン切れは全体を止める
+          if (idbLost(e)) throw e;   // 端末の保存場所との接続切れは、スキップ扱いにせず全体でつなぎ直して続きから送る
           S.queue.shift();
           failed.push(op);
-          failedWhy.push((op.tmp || (op.d && op.d.mslink) || op.ms || '不明') + '：' + m);
+          failedWhy.push((op.tmp || (op.d && op.d.mslink) || op.ms || '不明') + '：' + (/[ぁ-んァ-ヶ一-龠]/.test(m) ? m : '通信またはサーバーでエラー'));
         }
         await saveAll();
       }
@@ -432,7 +467,7 @@
       setTimeout(() => msg((done ? 'ドライブに更新しました（' + done + '件）' : '最新の状況を取り込みました') + (kept ? '。端末に残っていた' + kept + '件は保持しました（未送信にあります。もう一度「ドライブに更新」を押すと送ります）' : ''), kept ? 7000 : 3000), 400);
     } catch (e) {
       // ログイン切れなどで全体が止まったとき：スキップ分をキューに戻してから終わる
-      if (failed.length) { S.queue = failed.filter(o => !o.dead).concat(S.queue); await saveAll(); }
+      if (failed.length) { S.queue = failed.filter(o => !o.dead).concat(S.queue); try { await saveAll(); } catch (x) {} }
       S.syncing = false; badge();
       const m = String(e.message || e);
       if (m.indexOf('LOGIN_REQUIRED') >= 0) {
@@ -441,7 +476,20 @@
         showLogin('ログインの期限が切れました。ログイン後にもう一度「ドライブに更新」を押してください');
         return;
       }
-      msg('途中で止まりました（' + done + '／' + total + '件 送信済み。残りは端末に残っています）：' + m, 6000);
+      const rest = S.queue.length;
+      if (idbLost(e) && (autoRetry || 0) < 3 && rest) {
+        // 端末の保存場所との接続が切れただけなら、ページを開き直さなくても
+        // つなぎ直して、未送信分の続きから自動で送り直す（送れた分はキューから消えているので二重にならない）
+        dbp = null;
+        msg('端末の保存場所との接続が切れました。つなぎ直して続きを送ります…（' + done + '／' + total + '件 送信済み。残り' + rest + '件）', 5000);
+        await new Promise(w => setTimeout(w, 1500));
+        return sync((autoRetry || 0) + 1);
+      }
+      // 英語の生エラー文はそのまま出さず、日本語で何件送れて何件残っているか分かるようにする
+      const jp = idbLost(e)
+        ? '端末の保存場所につながりませんでした。少し待ってから、もう一度「ドライブに更新」を押してください'
+        : (/[ぁ-んァ-ヶ一-龠]/.test(m) ? m : '通信またはサーバーでエラーになりました。電波を確認して、もう一度「ドライブに更新」を押してください');
+      msg('途中で止まりました（' + done + '／' + total + '件 送信済み。残り' + rest + '件は端末に残っています）。' + jp, 8000);
     }
   }
 
