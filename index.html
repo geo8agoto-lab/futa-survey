@@ -162,10 +162,10 @@
   .cam input, .gal input { position: absolute; left: 0; top: 0; width: 100%; height: 100%; opacity: 0;
                            font-size: 200px; cursor: pointer; z-index: 2; }
   .gal { display: block; text-align: center; margin-top: 12px; font-size: 14px; color: #1f4e78; text-decoration: underline; }
-  .prev { height: 22vh; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 8px; margin: 10px auto 0; display: none; background: #eee; max-width: 100%; }
+  .prev { height: 22vh; aspect-ratio: 4 / 3; object-fit: contain; border-radius: 8px; margin: 10px auto 0; display: none; background: #eee; max-width: 100%; }
   .shots2 { display: flex; gap: 8px; margin-top: 10px; }
   .shots2 figure { flex: 1; margin: 0; text-align: center; font-size: 12px; color: #555; }
-  .shots2 img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 6px; background: #eee; }
+  .shots2 img { width: 100%; aspect-ratio: 4 / 3; object-fit: contain; border-radius: 6px; background: #eee; }
   .okbtn { display: none; width: 100%; margin-top: 12px; padding: 16px; font-size: 19px; border: 0; border-radius: 10px; background: #2e7d32; color: #fff; }
   .skip { display: block; text-align: center; margin-top: 22px; font-size: 14px; color: #8a4b00; text-decoration: underline; }
   .notgt { display: block; width: 100%; box-sizing: border-box; margin-top: 20px; padding: 15px; font-size: 17px; font-weight: 700; border: 2px solid #37474f; border-radius: 10px; background: #eceff1; color: #37474f; cursor: pointer; }
@@ -187,7 +187,7 @@
   .auto b { color: #1f4e78; }
   .confirm .imgs { display: flex; gap: 8px; }
   .confirm .imgs figure { flex: 1; margin: 0; text-align: center; font-size: 12px; color: #555; }
-  .confirm .imgs img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 6px; background: #eee; }
+  .confirm .imgs img { width: 100%; aspect-ratio: 4 / 3; object-fit: contain; border-radius: 6px; background: #eee; }
   .confirm table { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 15px; }
   .confirm th { text-align: left; width: 34%; color: #555; font-weight: normal; padding: 8px 4px; border-bottom: 1px solid #eee; vertical-align: top; }
   .confirm td { padding: 8px 4px; border-bottom: 1px solid #eee; }
@@ -483,7 +483,7 @@
 <script src="config.js"></script>
 <script src="device.js?v=20261214b"></script>
 <script>
-const VERSION = '端末版 v20.60';
+const VERSION = '端末版 v20.61';
 try { document.getElementById('lgVer').textContent = VERSION; } catch (e) {}
 const PHOTO_MAX = 1280;   // 写真の長辺(px)。小さいほど送信が速い
 const PHOTO_Q = 0.8;     // JPEG画質
@@ -580,6 +580,11 @@ function savedView() { try { return JSON.parse(localStorage.getItem('futaView') 
 function urlParam(cb) {
   try { google.script.url.getLocation(loc => cb((loc && loc.parameter) || {})); } catch (e) { cb({}); }
 }
+// v20.61：Androidで横向きに撮っても縦向きになり切り取られる問題の修正（後藤さん指示
+// 「横に撮ったらそのまま保存して欲しい」）。写真は縦横比を変えず、切り出さずに保存する。
+// 横向きは横向きのまま、縦向きは縦向きのまま。EXIFの向きはIFD0だけでなくExif IFD・IFD1も
+// 探し、SOFより後ろにあるEXIFも読む。プレビュー表示も切り取らない（object-fit: contain）。
+// DB名・ストア名・スキーマ、未送信データそのものは不変。
 // v20.60：ログイン画面で「端末の保存場所につながりませんでした」で止まる問題の修正
 // （device.js ?v=20261214b）。ログインと地図表示は保存場所の読み込みを待たず、未送信分の
 // 読み込みは裏で続ける。読み込みは旧版の複製を先に消して小さい項目から行い、地図データが
@@ -1414,22 +1419,40 @@ function readJpegHead(file) {
           while (off + 4 <= v.byteLength) {
             const marker = v.getUint16(off);
             if ((marker & 0xFF00) !== 0xFF00 || marker === 0xFFDA) break; // 画像データ開始で終了
+            if (marker === 0xFF01 || (marker >= 0xFFD0 && marker <= 0xFFD9)) { off += 2; continue; } // 長さを持たないマーカー
             const len = v.getUint16(off + 2);
+            if (len < 2) break;
             if (marker === 0xFFE1 && off + 10 <= v.byteLength &&
                 v.getUint32(off + 4) === 0x45786966 && v.getUint16(off + 8) === 0) { // "Exif\0\0"
               const t = off + 10, le = v.getUint16(t) === 0x4949; // TIFF "II"=LE / "MM"=BE
               const g16 = p => v.getUint16(p, le), g32 = p => v.getUint32(p, le);
-              if (g16(t + 2) === 42) {
-                const ifd = t + g32(t + 4), n = g16(ifd);
-                for (let i = 0; i < n; i++) {
-                  const e = ifd + 2 + i * 12;
-                  if (e + 12 <= v.byteLength && g16(e) === 0x0112) { o = g16(e + 8); break; }
-                }
+              if (t + 8 <= v.byteLength && g16(t + 2) === 42) {
+                // Android機種によって向き(0x0112)がIFD0ではなくExif IFDやIFD1に入るため、全部探す
+                const scanIfd = (ifd, depth) => {
+                  if (!ifd || depth > 3 || ifd + 2 > v.byteLength) return;
+                  const n = g16(ifd);
+                  if (n > 512) return;
+                  let exifPtr = 0;
+                  for (let i = 0; i < n; i++) {
+                    const e = ifd + 2 + i * 12;
+                    if (e + 12 > v.byteLength) return;
+                    const tag = g16(e);
+                    if (tag === 0x0112 && o === 1) o = g16(e + 8);          // Orientation
+                    else if (tag === 0x8769) exifPtr = g32(e + 8);          // Exif IFDへのポインタ
+                  }
+                  if (exifPtr) scanIfd(t + exifPtr, depth + 1);
+                  const nextPos = ifd + 2 + n * 12;                          // 次のIFD（IFD1）
+                  if (nextPos + 4 <= v.byteLength) {
+                    const next = g32(nextPos);
+                    if (next) scanIfd(t + next, depth + 1);
+                  }
+                };
+                scanIfd(t + g32(t + 4), 0);
               }
             }
-            if ((marker === 0xFFC0 || marker === 0xFFC2) && off + 9 <= v.byteLength) { // SOF0/SOF2
+            if ((marker === 0xFFC0 || marker === 0xFFC1 || marker === 0xFFC2) && off + 9 <= v.byteLength) { // SOF0/1/2
               rh = v.getUint16(off + 5); rw = v.getUint16(off + 7);
-              break;
+              // ここで終わらない：EXIFがSOFより後ろにあるJPEGでも向きを読めるようにする
             }
             off += 2 + len;
           }
@@ -1442,7 +1465,7 @@ function readJpegHead(file) {
   });
 }
 
-// 横長(4:3)・長辺 PHOTO_MAX px のJPEG。縦長の写真は中央を横長に切り出す
+// 長辺 PHOTO_MAX px のJPEG。縦横比はそのまま（切り出さない）：横向きは横向き、縦向きは縦向きで保存
 // EXIFの向き（回転・反転）を画素に焼き付けてから処理するので、出力JPEGは向き情報に依存しない
 async function toLandscape(file) {
   const head = await readJpegHead(file);
@@ -1478,13 +1501,12 @@ async function toLandscape(file) {
   }
   octx.drawImage(src, 0, 0);
   if (src.close) src.close();
-  let sy = 0, sw = ow, sh = oh;
-  if (oh > ow) { sh = Math.round(ow * 3 / 4); sy = Math.round((oh - sh) / 2); }
-  const s = Math.min(1, PHOTO_MAX / sw);
+  // 切り出さない：長辺だけ PHOTO_MAX に縮小し、縦横比は撮ったままにする
+  const s = Math.min(1, PHOTO_MAX / Math.max(ow, oh));
   const c = document.createElement('canvas');
-  c.width = Math.round(sw * s); c.height = Math.round(sh * s);
-  c.getContext('2d').drawImage(oc, 0, sy, sw, sh, 0, 0, c.width, c.height);
-  return { data: c.toDataURL('image/jpeg', PHOTO_Q), cropped: oh > ow };
+  c.width = Math.max(1, Math.round(ow * s)); c.height = Math.max(1, Math.round(oh * s));
+  c.getContext('2d').drawImage(oc, 0, 0, ow, oh, 0, 0, c.width, c.height);
+  return { data: c.toDataURL('image/jpeg', PHOTO_Q), cropped: false, landscape: ow >= oh };
 }
 function showShot(key, b64, isNew) {
   shots[key] = b64;
@@ -1507,7 +1529,7 @@ async function pick(input, key) {
       if ($('pStatus').value === '対象なし') $('pStatus').value = '撮影完了';
     }
     input.value = '';
-    msg((key === 'fukei' ? '全景OK → 確認して「OK」' : '蓋アップOK → 次は全景') + (r.cropped ? '（縦向きだったので横長に切り出しました）' : ''), 1800);
+    msg((key === 'fukei' ? '全景OK → 確認して「OK」' : '蓋アップOK → 次は全景') + (r.landscape ? '（横向きで保存しました）' : '（縦向きで保存しました）'), 1800);
     setTimeout(() => go(1), 600);
   } catch (e) { msg('写真を読み込めませんでした', 2000); }
 }
