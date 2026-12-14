@@ -480,9 +480,9 @@
 </div>
 
 <script src="config.js"></script>
-<script src="device.js?v=20261211c"></script>
+<script src="device.js?v=20261214a"></script>
 <script>
-const VERSION = '端末版 v20.58';
+const VERSION = '端末版 v20.59';
 const PHOTO_MAX = 1280;   // 写真の長辺(px)。小さいほど送信が速い
 const PHOTO_Q = 0.8;     // JPEG画質
 const COLORS = [
@@ -578,6 +578,11 @@ function savedView() { try { return JSON.parse(localStorage.getItem('futaView') 
 function urlParam(cb) {
   try { google.script.url.getLocation(loc => cb((loc && loc.parameter) || {})); } catch (e) { cb({}); }
 }
+// v20.59：送信停止の修正（device.js ?v=20261214a）。送信のたびに写真入りの未送信分全体と地図データを
+// 保存し直し、さらに未送信分の複製まで作っていたため iPad で保存場所の接続が切れていた。
+// 1件ごとは小さな進捗（送れた番号と採番対応）だけ保存し、保存に失敗しても送信は止めない。
+// 旧版の複製は消して空きを作る。未送信分の書き出し（救出用）と接続テストへの保存場所表示も追加。
+// DB名・ストア名・スキーマ、未送信データそのものは不変。
 // v20.58：シンボルを一回り小さくした（後藤さん指示「シンボルのサイズをもう一回り小さく」）。
 // 調査ポイント半径6→5、黒（17000対象エリア）4→3.5、マスターと一致2.5→2、凡例の丸8px→7px。
 // タップの当たり範囲は今までと同じになるよう tolerance を6→7にした（半径5＋7＝従来の6＋6）。

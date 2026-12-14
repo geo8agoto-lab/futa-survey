@@ -7,7 +7,8 @@
 
   // ---------- 端末の中の保存場所（IndexedDB） ----------
   const DBN = 'futaDevice', ST = 'kv';
-  let dbp = null;
+  let dbp = null, curDb = null;
+  function resetDb() { dbp = null; if (curDb) { try { curDb.close(); } catch (e) {} curDb = null; } }
   // つなぎ直していることを画面側へ知らせる（ログイン画面で「つないでいます…」と出すため）
   let idbStatusCb = null;
   function idbStatus(state) {
@@ -37,8 +38,9 @@
         settled = true; clearTimeout(tm);
         // iPad（Safari）は、画面を離れたりメモリが圧迫されたりすると接続を勝手に切ることがある。
         // 切れたら覚えている接続を捨てて、次に使うときに開き直せるようにする
-        d.onclose = () => { if (dbp === p) dbp = null; };
-        d.onversionchange = () => { try { d.close(); } catch (e) {} if (dbp === p) dbp = null; };
+        curDb = d;
+        d.onclose = () => { if (dbp === p) dbp = null; if (curDb === d) curDb = null; };
+        d.onversionchange = () => { try { d.close(); } catch (e) {} if (dbp === p) dbp = null; if (curDb === d) curDb = null; };
         if (blocked) idbStatus('ok');
         ok(d);
       };
@@ -52,7 +54,7 @@
   function idbLost(e) {
     if (!e) return false;
     if (e.idb) return true;
-    if (e.name === 'InvalidStateError' || e.name === 'UnknownError' || e.name === 'AbortError') return true;
+    if (e.name === 'QuotaExceededError' || e.name === 'InvalidStateError' || e.name === 'UnknownError' || e.name === 'AbortError') return true;
     return /closing|InvalidState|Connection to Indexed Database|Indexed Database server lost|database connection/i.test(String(e.message || e));
   }
   // つながらなかったときは、次に何をすればよいかまで日本語で出す（未送信データが消える操作はさせない）
@@ -62,7 +64,8 @@
     x.idb = true; return x;
   }
   const IDB_WAITS = [300, 800, 1500, 3000, 5000, 8000];   // つなぎ直すまでの待ち時間（少しずつ長くする）
-  async function idbRetry(fn) {
+  async function idbRetry(fn, waits) {
+    const W = waits || IDB_WAITS;
     for (let i = 0; ; i++) {
       try {
         const v = await fn();
@@ -70,10 +73,10 @@
         return v;
       } catch (e) {
         if (!idbLost(e)) throw e;
-        if (i >= IDB_WAITS.length) { idbStatus('fail'); throw idbErr(); }
-        dbp = null;   // 切れた接続を捨てて開き直す
+        if (i >= W.length) { if (W.length) idbStatus('fail'); throw idbErr(); }
+        resetDb();   // 切れた接続を捨てて開き直す
         idbStatus('retry');
-        await new Promise(w => setTimeout(w, IDB_WAITS[i]));
+        await new Promise(w => setTimeout(w, W[i]));
       }
     }
   }
@@ -94,16 +97,26 @@
       t.onabort = () => ng(t.error || new Error('transaction aborted'));
     });
   }
-  async function kset(k, v) { return idbRetry(() => ksetRaw(k, v)); }   // 接続が切れていたら、開き直して自動でやり直す
+  async function kset(k, v, waits) { return idbRetry(() => ksetRaw(k, v), waits); }   // 接続が切れていたら、開き直して自動でやり直す
+  async function kdelRaw(k) {
+    const d = await db();
+    return new Promise((ok, ng) => {
+      const t = d.transaction(ST, 'readwrite'); t.objectStore(ST).delete(k);
+      t.oncomplete = () => ok(); t.onerror = () => ng(t.error);
+      t.onabort = () => ng(t.error || new Error('transaction aborted'));
+    });
+  }
+  async function kdel(k, waits) { return idbRetry(() => kdelRaw(k), waits); }
   try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) {}
 
   // data: サーバーの getMapData と同じ形（端末での入力を反映済み）
   // queue: まだドライブに送っていない操作（登録・一時保存・未調査に戻す）。写真もここに入る
   // tmap: 端末で新規登録した仮番号 → 採番されたリンクキー
-  const S = { data: null, queue: [], seq: 0, tmap: {}, me: '', ready: null, syncing: false, lastDelete: null };
+  const S = { data: null, queue: [], seq: 0, tmap: {}, me: '', ready: null, syncing: false, lastDelete: null, syncDone: [] };
   const UNDO_HOLD_MS = 35000;   // 新規削除の取り消し可能時間（この間はサーバーへの削除送信を保留する）
   let readyOk = false;   // 端末の保存データを正しく読めたか（読めなかったときは上書き保存をしない）
   let readyP = null;
+  const loaded = {};   // 端末から読み済みの項目（再試行で大きなデータを読み直さないため）
   // 端末の保存データを読み込む。一度失敗しても覚えたままにせず、ログインや保存のたびに読み直せるようにする
   // （起動時に接続が切れていただけで、その後ずっとログインできない行き止まりにしないため）
   function ensureReady() {
@@ -111,24 +124,50 @@
     if (readyP) return readyP;
     idbStatus('connecting');
     readyP = (async () => {
-      S.data = (await kget('data')) || null;
-      S.queue = (await kget('queue')) || [];
-      S.seq = (await kget('seq')) || 0;
-      S.tmap = (await kget('tmap')) || {};
-      S.me = (await kget('me')) || '';
-      S.lastDelete = (await kget('lastDelete')) || null;   // 直前の新規削除の控え（取り消し用）
+      // 読めた分は覚えておき、途中で接続が切れても大きな未送信分を読み直さない
+      if (!loaded.queue) { S.queue = (await kget('queue')) || []; loaded.queue = true; }
+      if (!loaded.syncDone) {
+        const rec = await kget('syncDone');
+        if (rec && rec.ids && rec.ids.length) {
+          // 前回の送信で送れた分は、未送信分の中に残っていても二度送らない
+          const doneSet = new Set(rec.ids);
+          S.queue = S.queue.filter(o => !doneSet.has(o.id));
+          S.syncDone = rec.ids.slice();
+          if (rec.tmap) S.tmap = Object.assign({}, rec.tmap, S.tmap);
+        }
+        loaded.syncDone = true;
+      }
+      if (!loaded.seq) { S.seq = (await kget('seq')) || 0; loaded.seq = true; }
+      if (!loaded.tmap) { S.tmap = Object.assign({}, (await kget('tmap')) || {}, S.tmap); loaded.tmap = true; }
+      if (!loaded.me) { S.me = (await kget('me')) || ''; loaded.me = true; }
+      if (!loaded.lastDelete) { S.lastDelete = (await kget('lastDelete')) || null; loaded.lastDelete = true; }
+      if (!loaded.data) { S.data = (await kget('data')) || null; loaded.data = true; }
+      // 旧版が作った未送信分の複製（写真入りで容量を圧迫する）は消して空きを作る
+      try { await kdel('queueBackup'); } catch (e) {}
       readyOk = true;
       idbStatus('ok');
     })().catch(e => { readyP = null; throw e; });   // 失敗は覚えない。次に使うときにまた読み直す
     return readyP;
   }
   S.ready = ensureReady().catch(() => {});   // 起動時にも一度読んでおく（失敗しても、ログイン時に読み直す）
-  async function saveAll() {
+  async function saveAll(quick) {
+    const W = quick ? [] : undefined;   // 送信の最後は長く待たず、だめなら進捗保存に任せる
     await ensureReady();   // まだ読めていなければ、ここで読み直してから保存する（未送信分を上書きで消さないため）
     // 未送信分（queue）と採番の対応（tmap）を先に保存する。送信の途中で止まっても、
     // 送れた分が二重に送られないよう「どこまで送れたか」を先に端末へ残すため
-    await kset('queue', S.queue); await kset('tmap', S.tmap); await kset('seq', S.seq); await kset('me', S.me || ''); await kset('data', S.data); await kset('lastDelete', S.lastDelete || null);
+    await kset('queue', S.queue, W); await kset('tmap', S.tmap, W); await kset('seq', S.seq, W); await kset('me', S.me || '', W); await kset('data', S.data, W); await kset('lastDelete', S.lastDelete || null, W);
+    S.syncDone = [];
+    try { await kdel('syncDone', W); } catch (e) {}
+    try { await kdel('queueBackup', W); } catch (e) {}
     badge();
+  }
+
+  // 送信の進み具合だけを小さく保存する（写真入りの未送信分や地図データ全体は書き直さない）。
+  // 途中でページが閉じても、送れた分は次回読み込み時に未送信分から外れるので二重送信にならない。
+  // 保存に失敗しても送信は止めない（サーバーへ届いた分を優先し、次回また保存を試みる）
+  async function saveProgress() {
+    try { await kset('syncDone', { at: new Date().toISOString(), ids: S.syncDone, tmap: S.tmap, seq: S.seq }, []); return true; }   // 待たずに1回だけ試す
+    catch (e) { return false; }
   }
 
   // ---------- Google（スプレッドシート側のウェブアプリ）への通信 ----------
@@ -227,6 +266,14 @@
       const r = await jsonp({ api: 'result', rid: rid }, 20000);
       add((r && r.ready ? '○' : '×') + ' POST（送るだけ）＋結果：' + JSON.stringify(r).slice(0, 80));
     } catch (e) { add('× POST（送るだけ）：' + (e.detail || e.message)); }
+    try { await ensureReady(); add('○ 端末の保存場所：つながっています（未送信 ' + S.queue.length + '件）'); }
+    catch (e) { add('× 端末の保存場所：' + e.message); }
+    try {
+      if (navigator.storage && navigator.storage.estimate) {
+        const est = await navigator.storage.estimate();
+        add('端末の空き目安：使用 ' + Math.round((est.usage || 0) / 1048576) + 'MB ／ 上限 ' + Math.round((est.quota || 0) / 1048576) + 'MB');
+      }
+    } catch (e) {}
     add('（この画面を写真に撮って送ってください）');
   }
 
@@ -236,13 +283,13 @@
 
   // ---------- google.script.run の代わり（端末の中で処理） ----------
   const LOCAL = {
-    async login(id, pw) { await ensureReady(); const r = await api('login', [id, pw]); if (r && r.name) { S.me = r.name; await saveAll(); } return r; },
+    async login(id, pw) { await ensureReady(); const r = await api('login', [id, pw]); if (r && r.name) { S.me = r.name; try { await kset('me', S.me); } catch (e) {} } return r; },
     async logout(token) { try { await api('logout', [token]); } catch (e) {} S.me = ''; try { await saveAll(); } catch (e) {} return true; },
 
     async getMapData(token) {
       await ensureReady();
       if (S.data) {
-        if (S.me && S.data.me !== S.me) { S.data.me = S.me; await saveAll(); }   // 端末に残っているデータは前にログインした人の名前のままなので差し替える
+        if (S.me && S.data.me !== S.me) { S.data.me = S.me; }   // 名前だけの差し替えで全体を保存し直さない（名前は別に保存済み）
         return JSON.stringify(S.data);
       }
       // まだ端末にデータがない → 電波があればドライブから取り込む
@@ -461,7 +508,7 @@
     S.syncing = true; badge();
     const total = S.queue.length;
     const localBefore = S.data;   // 取り込み直しで端末の変更が消えないよう、取り込み前の状態を覚えておく
-    try { await kset('queueBackup', { at: new Date().toISOString(), queue: S.queue }); } catch (e) {}   // 更新前の未送信分を別名で控えておく
+    try { await kdel('queueBackup'); } catch (e) {}   // 旧版の複製を消して空きを作る（複製は容量圧迫の原因になるため作らない）
     let done = 0;
     const deferred = [];   // 取り消し可能時間内の新規削除（今回は送らず、次回の更新で送る）
     const failed = [];        // エラーでスキップした分（端末に残して次回また送る）
@@ -512,7 +559,7 @@
               }
             }
           }
-          S.queue.shift(); done++;
+          S.queue.shift(); done++; S.syncDone.push(op.id);
         } catch (e) {
           const m = String(e.message || e);
           if (m.indexOf('LOGIN_REQUIRED') >= 0) throw e;   // ログイン切れは全体を止める
@@ -521,12 +568,14 @@
           failed.push(op);
           failedWhy.push((op.tmp || (op.d && op.d.mslink) || op.ms || '不明') + '：' + (/[ぁ-んァ-ヶ一-龠]/.test(m) ? m : '通信またはサーバーでエラー'));
         }
-        await saveAll();
+        // 1件ごとに全体を保存し直すと接続が切れるため、小さな進捗だけ保存する。失敗しても送信は続ける
+        await saveProgress();
+        badge();
       }
       // スキップした分は端末に残す（キューの先頭に戻す。次回の更新でまた送る）
       if (deferred.length) S.queue = deferred.concat(S.queue);
       if (failed.length) S.queue = failed.filter(o => !o.dead).concat(S.queue);
-      await saveAll();
+      try { await saveAll(true); } catch (e) { await saveProgress(); }
       if (failed.length) {
         // スキップ分があるときは取り込み直しをしない（端末の表示が消えないように）
         S.syncing = false; badge();
@@ -535,7 +584,13 @@
         return;
       }
       msg('最新の状況をドライブから取り込み中…');
-      const r = await api('getMapData', [TOKEN]);
+      let r;
+      try { r = await api('getMapData', [TOKEN]); }
+      catch (e) {
+        S.syncing = false; badge();
+        msg(done ? 'ドライブに更新しました（' + done + '件）。最新の状況の取り込みだけ失敗しました。開き直すと最新になります' : '最新の状況を取り込めませんでした。電波を確認してもう一度押してください', 8000);
+        return;
+      }
       const fresh = JSON.parse(r);
       fresh.pts.forEach(p => { p[0] = String(p[0]); });
       // 削除待ち（取り消し保留中を含む）の点は、サーバーにまだ残っていても表示に戻さない
@@ -568,7 +623,7 @@
       }
       S.data = fresh;
       S.tmap = {};
-      await saveAll();
+      try { await saveAll(true); } catch (e) { await saveProgress(); }   // 送信済み分は進捗に残っているので、保存失敗でも二重送信にならない
       S.syncing = false; badge();
       load();
       setTimeout(() => msg((done ? 'ドライブに更新しました（' + done + '件）' : '最新の状況を取り込みました') + (deferred.length ? '。新規削除' + deferred.length + '件は取り消し待ちのため、次回の「ドライブに更新」で送ります' : '') + (kept ? '。端末に残っていた' + kept + '件は保持しました（未送信にあります。もう一度「ドライブに更新」を押すと送ります）' : ''), (kept || deferred.length) ? 7000 : 3000), 400);
@@ -588,7 +643,7 @@
       if (idbLost(e) && (autoRetry || 0) < 3 && rest) {
         // 端末の保存場所との接続が切れただけなら、ページを開き直さなくても
         // つなぎ直して、未送信分の続きから自動で送り直す（送れた分はキューから消えているので二重にならない）
-        dbp = null;
+        resetDb();
         msg('端末の保存場所との接続が切れました。つなぎ直して続きを送ります…（' + done + '／' + total + '件 送信済み。残り' + rest + '件）', 5000);
         await new Promise(w => setTimeout(w, 1500));
         return sync((autoRetry || 0) + 1);
@@ -599,6 +654,19 @@
         : (/[ぁ-んァ-ヶ一-龠]/.test(m) ? m : '通信またはサーバーでエラーになりました。電波を確認して、もう一度「ドライブに更新」を押してください');
       msg('途中で止まりました（' + done + '／' + total + '件 送信済み。残り' + rest + '件は端末に残っています）。' + jp, 8000);
     }
+  }
+
+  // 未送信分をファイルに書き出す（救出用）。端末の保存場所が読めるうちに控えを残せる
+  async function exportQueue() {
+    try { await ensureReady(); } catch (e) { msg(e.message, 8000); return; }
+    if (!S.queue.length) { msg('未送信はありません', 2500); return; }
+    const blob = new Blob([JSON.stringify({ at: new Date().toISOString(), queue: S.queue, tmap: S.tmap, seq: S.seq })], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'futa-misoushin-' + S.queue.length + 'ken.json';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+    msg('未送信 ' + S.queue.length + '件を書き出しました', 4000);
   }
 
   // ---------- 地図（背景）を端末に保存 ----------
@@ -673,6 +741,7 @@
     box.innerHTML = '<div><b style="color:#e65100">端末版</b>　<span id="dvNet"></span><span id="dvCount"></span></div>' +
       '<button id="dvSync" type="button">⇅ ドライブに更新</button>' +
       '<button id="dvTiles" type="button">🗺 この範囲の地図を保存</button>' +
+      '<a href="#" id="dvExport" style="display:block;margin-top:5px;font-size:11px;color:#1f4e78">未送信を書き出す（救出用）</a>' +
       '<a href="#" id="dvTest" style="display:block;margin-top:5px;font-size:11px;color:#1f4e78">接続テスト</a>';
     document.body.appendChild(box);
     const dg = document.createElement('div');
@@ -693,6 +762,7 @@
     document.getElementById('dvSync').onclick = sync;
     document.getElementById('dvTiles').onclick = saveTiles;
     document.getElementById('dvTest').onclick = ev => { ev.preventDefault(); diagnose(); };
+    document.getElementById('dvExport').onclick = ev => { ev.preventDefault(); exportQueue(); };
     window.addEventListener('online', badge); window.addEventListener('offline', badge);
     S.ready.then(badge);
   }
@@ -702,6 +772,6 @@
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => { navigator.serviceWorker.register('sw.js').catch(() => {}); });
   }
-  window.futaDevice = { sync: sync, saveTiles: saveTiles, diagnose: diagnose, api: api, S: S,
+  window.futaDevice = { sync: sync, saveTiles: saveTiles, diagnose: diagnose, exportQueue: exportQueue, api: api, S: S,
     ensureReady: ensureReady, onIdbStatus: cb => { idbStatusCb = cb; } };
 })();
