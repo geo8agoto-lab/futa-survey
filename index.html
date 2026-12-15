@@ -300,6 +300,7 @@
   <button id="bNew" onclick="startNew()" style="background:#1565c0">＋新規</button>
   <button onclick="locate()">現在地</button>
   <button onclick="load()">更新</button>
+  <button id="bRot" onclick="toggleLandscape()" style="background:#e65100">横向き</button>
 </div>
 <div class="legend" id="legend"></div>
 <div id="msg"></div>
@@ -313,6 +314,7 @@
     <input type="password" id="lgPw" autocomplete="current-password">
     <div id="lgMsg" style="color:#c62828;font-size:14px;min-height:20px;margin-top:8px"></div>
     <button type="submit" id="lgBtn">ログイン</button>
+    <button type="button" onclick="toggleLandscape()" style="width:100%;margin-top:10px;padding:13px;font-size:17px;border:0;border-radius:8px;background:#e65100;color:#fff">画面を横向きにする</button>
     <div id="lgVer" style="color:#888;font-size:12px;text-align:center;margin-top:10px"></div>
   </form>
 </div>
@@ -533,7 +535,32 @@
 <script src="config.js"></script>
 <script src="device.js?v=20261214b"></script>
 <script>
-const VERSION = '端末版 v20.62';
+const VERSION = '端末版 v20.63';
+// v20.63：横向きにならない問題の修正（後藤さん連絡「ならない」）。manifestの
+// orientation:any は、ホーム画面アイコン（インストール済み）側にすぐ反映されず、
+// 端末の自動回転がオフでも画面は回らない。そこで画面内の「横向き」ボタンで、
+// 全画面化＋screen.orientation.lock('landscape') により強制的に横向き固定する。
+// もう一度押すと解除。DB名・ストア名・スキーマ、未送信データそのものは不変。
+async function toggleLandscape() {
+  try {
+    if (screen.orientation && /^landscape/.test(screen.orientation.type || '')) {
+      try { screen.orientation.unlock(); } catch (e) {}
+      if (document.fullscreenElement) { try { await document.exitFullscreen(); } catch (e) {} }
+      setTimeout(() => { try { map.invalidateSize(); } catch (e) {} }, 350);
+      return;
+    }
+    try { await screen.orientation.lock('landscape'); }
+    catch (e) {
+      await document.documentElement.requestFullscreen({ navigationUI: 'hide' })
+        .catch(() => document.documentElement.requestFullscreen());
+      await screen.orientation.lock('landscape');
+    }
+    msg('横向きにしました', 1800);
+  } catch (e) {
+    msg('横向きにできませんでした。端末の自動回転をオンにしてください', 4500);
+  }
+  setTimeout(() => { try { map.invalidateSize(); } catch (e) {} }, 350);
+}
 try { document.getElementById('lgVer').textContent = VERSION; } catch (e) {}
 const PHOTO_MAX = 1280;   // 写真の長辺(px)。小さいほど送信が速い
 const PHOTO_Q = 0.8;     // JPEG画質
