@@ -487,6 +487,7 @@
       <label class="cam">📷 <span>蓋アップを撮影する</span><input type="file" accept="image/*" capture="environment" onclick="saveDraft()" onchange="pick(this,'futa')"></label>
       <label class="gal">アルバムから選ぶ<input type="file" accept="image/*" onclick="saveDraft()" onchange="pick(this,'futa')"></label>
       <img class="prev" id="iFuta">
+      <button type="button" class="gal" style="border:0;background:none;width:100%" onclick="rotateShot('futa')">↻ 画像が横向きでない・上下逆のときは回す</button>
       <button type="button" class="notgt" onclick="startNoTarget()">🚫 対象なし（蓋が無い・見つからない）</button>
       <div class="hint" style="margin-top:6px">対象なしを選ぶと、蓋アップは撮らず、蓋があるはずの場所の<b>全景写真</b>だけ撮って登録できます</div>
       <a class="skip" href="#" onclick="skipPhotos();return false;">撮影できない（駐車車両・蓋が見当たらない など）</a>
@@ -503,6 +504,7 @@
         <figure><img id="tFuta"><figcaption>蓋アップ</figcaption></figure>
         <figure><img id="iFukei"><figcaption>全景</figcaption></figure>
       </div>
+      <button type="button" class="gal" style="border:0;background:none;width:100%" onclick="rotateShot('fukei')">↻ 全景画像が横向きでない・上下逆のときは回す</button>
       <button type="button" class="okbtn" id="okPhotos" onclick="go(2)">OK（調査項目へ）</button>
     </div>
 
@@ -592,7 +594,13 @@
 <script src="config.js"></script>
 <script src="device.js?v=20261214b"></script>
 <script>
-const VERSION = '端末版 v20.65';
+const VERSION = '端末版 v20.66';
+// v20.66：「アップの画像が横にならない」（後藤さん連絡）の修正。端末の自動回転が
+// オフだと、横向きに持って撮ってもカメラが縦向きとして記録する場合があり、
+// v20.61の「撮ったまま保存」では縦長画像のままになっていた。調査写真は横向きが
+// 決まりのため、縦長で返ってきた画像は切り取らず90度回して横長で保存する。
+// 向きが逆（上下逆さま）だった場合に備え、プレビューの下に「画像を回す」ボタンも付けた。
+// DB名・ストア名・スキーマ、未送信データそのものは不変。
 // v20.65：横向き（CSS90度回転）で「スクロールがおかしい」（後藤さん連絡）の修正。
 // 原因は2つ。①Leafletのドラッグ（Draggable）はgetMousePositionを通さず
 // clientX/clientYを直接使うため、指の移動方向が90度ずれたまま地図が動き、
@@ -1681,12 +1689,24 @@ async function toLandscape(file) {
   }
   octx.drawImage(src, 0, 0);
   if (src.close) src.close();
-  // 切り出さない：長辺だけ PHOTO_MAX に縮小し、縦横比は撮ったままにする
-  const s = Math.min(1, PHOTO_MAX / Math.max(ow, oh));
+  // v20.66：縦長で返ってきたら切り取らず90度回して横長にする。
+  // 端末の自動回転オフ等で、横向き撮影でもカメラが縦向きとして記録する場合があるため。
+  // 調査写真（蓋アップ・全景）は横向きが決まりなので、常に横長で保存する。
+  let base = oc, bw = ow, bh = oh;
+  if (ow < oh) {
+    const rc = document.createElement('canvas');
+    rc.width = oh; rc.height = ow;
+    const rctx = rc.getContext('2d');
+    rctx.translate(oh, 0); rctx.rotate(Math.PI / 2); // 時計回り90度
+    rctx.drawImage(oc, 0, 0);
+    base = rc; bw = oh; bh = ow;
+  }
+  // 切り出さない：長辺だけ PHOTO_MAX に縮小し、縦横比はそのままにする
+  const s = Math.min(1, PHOTO_MAX / Math.max(bw, bh));
   const c = document.createElement('canvas');
-  c.width = Math.max(1, Math.round(ow * s)); c.height = Math.max(1, Math.round(oh * s));
-  c.getContext('2d').drawImage(oc, 0, 0, ow, oh, 0, 0, c.width, c.height);
-  return { data: c.toDataURL('image/jpeg', PHOTO_Q), cropped: false, landscape: ow >= oh };
+  c.width = Math.max(1, Math.round(bw * s)); c.height = Math.max(1, Math.round(bh * s));
+  c.getContext('2d').drawImage(base, 0, 0, bw, bh, 0, 0, c.width, c.height);
+  return { data: c.toDataURL('image/jpeg', PHOTO_Q), cropped: false, landscape: bw >= bh };
 }
 function showShot(key, b64, isNew) {
   shots[key] = b64;
@@ -1696,6 +1716,23 @@ function showShot(key, b64, isNew) {
     img.src = 'data:image/jpeg;base64,' + b64; img.style.display = 'block';
     if (key === 'futa') $('tFuta').src = img.src;
   }
+}
+// v20.66：撮影済み画像を90度回す（横向きでない・上下逆だった場合の手直し用）
+function rotateShot(key) {
+  const b64 = shots[key];
+  if (!b64 || b64 === 'SAVED') { msg('回す画像がありません。先に撮影してください', 1800); return; }
+  const img = new Image();
+  img.onload = () => {
+    const c = document.createElement('canvas');
+    c.width = img.naturalHeight; c.height = img.naturalWidth;
+    const ctx = c.getContext('2d');
+    ctx.translate(c.width, 0); ctx.rotate(Math.PI / 2);
+    ctx.drawImage(img, 0, 0);
+    showShot(key, c.toDataURL('image/jpeg', PHOTO_Q).split(',')[1], true);
+    msg('画像を回しました', 1500);
+  };
+  img.onerror = () => msg('画像を回せませんでした', 1800);
+  img.src = 'data:image/jpeg;base64,' + b64;
 }
 async function pick(input, key) {
   if (!input.files || !input.files[0]) return;
