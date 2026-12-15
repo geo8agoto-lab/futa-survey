@@ -166,6 +166,10 @@
   .shots2 { display: flex; gap: 8px; margin-top: 10px; }
   .shots2 figure { flex: 1; margin: 0; text-align: center; font-size: 12px; color: #555; }
   .shots2 img { width: 100%; aspect-ratio: 4 / 3; object-fit: contain; border-radius: 6px; background: #eee; }
+  .rotbtn { display: block; width: 100%; box-sizing: border-box; margin-top: 10px; padding: 16px 10px; min-height: 58px; font-size: 18px; font-weight: 800; border: 0; border-radius: 10px; background: #ef6c00; color: #fff; cursor: pointer; touch-action: manipulation; }
+  .rotbtn:active { background: #e65100; }
+  .rotrow { display: flex; gap: 8px; }
+  .rotrow .rotbtn { flex: 1; }
   .okbtn { display: none; width: 100%; margin-top: 12px; padding: 16px; font-size: 19px; border: 0; border-radius: 10px; background: #2e7d32; color: #fff; }
   .skip { display: block; text-align: center; margin-top: 22px; font-size: 14px; color: #8a4b00; text-decoration: underline; }
   .notgt { display: block; width: 100%; box-sizing: border-box; margin-top: 20px; padding: 15px; font-size: 17px; font-weight: 700; border: 2px solid #37474f; border-radius: 10px; background: #eceff1; color: #37474f; cursor: pointer; }
@@ -487,7 +491,7 @@
       <label class="cam">📷 <span>蓋アップを撮影する</span><input type="file" accept="image/*" capture="environment" onclick="saveDraft()" onchange="pick(this,'futa')"></label>
       <label class="gal">アルバムから選ぶ<input type="file" accept="image/*" onclick="saveDraft()" onchange="pick(this,'futa')"></label>
       <img class="prev" id="iFuta">
-      <button type="button" class="gal" style="border:0;background:none;width:100%" onclick="rotateShot('futa')">↻ 画像が横向きでない・上下逆のときは回す</button>
+      <button type="button" class="rotbtn" onclick="rotateShot('futa')">↻ 蓋アップ画像を90°回す</button>
       <button type="button" class="notgt" onclick="startNoTarget()">🚫 対象なし（蓋が無い・見つからない）</button>
       <div class="hint" style="margin-top:6px">対象なしを選ぶと、蓋アップは撮らず、蓋があるはずの場所の<b>全景写真</b>だけ撮って登録できます</div>
       <a class="skip" href="#" onclick="skipPhotos();return false;">撮影できない（駐車車両・蓋が見当たらない など）</a>
@@ -504,7 +508,7 @@
         <figure><img id="tFuta"><figcaption>蓋アップ</figcaption></figure>
         <figure><img id="iFukei"><figcaption>全景</figcaption></figure>
       </div>
-      <button type="button" class="gal" style="border:0;background:none;width:100%" onclick="rotateShot('fukei')">↻ 全景画像が横向きでない・上下逆のときは回す</button>
+      <div class="rotrow"><button type="button" class="rotbtn" onclick="rotateShot('futa')">↻ 蓋アップを回す</button><button type="button" class="rotbtn" onclick="rotateShot('fukei')">↻ 全景を回す</button></div>
       <button type="button" class="okbtn" id="okPhotos" onclick="go(2)">OK（調査項目へ）</button>
     </div>
 
@@ -552,6 +556,7 @@
         <figure><img id="cFuta"><figcaption>蓋アップ</figcaption></figure>
         <figure><img id="cFukei"><figcaption>全景</figcaption></figure>
       </div>
+      <div class="rotrow"><button type="button" class="rotbtn" onclick="rotateShot('futa')">↻ 蓋アップを回す</button><button type="button" class="rotbtn" onclick="rotateShot('fukei')">↻ 全景を回す</button></div>
       <table id="cTable"></table>
     </div>
   </div>
@@ -594,7 +599,13 @@
 <script src="config.js"></script>
 <script src="device.js?v=20261214b"></script>
 <script>
-const VERSION = '端末版 v20.66';
+const VERSION = '端末版 v20.67';
+// v20.67：「アップ画像も自分で回転できるようにならないか」（後藤さん連絡）。
+// v20.66の回転ボタンは小さな文字リンクで、蓋アップ撮影後は約0.6秒で全景画面へ
+// 進むため押す間がなく、確認画面にも無かった。オレンジ色の大きなボタンにし、
+// 蓋アップ画面・全景画面（蓋アップ／全景の両方）・確認画面のすべてに置いた。
+// 押すたび90度回り、回した向きのまま保存・送信される（shotsを直接書き換え、
+// 下書き保存も行う）。DB名・ストア名・スキーマ、未送信データそのものは不変。
 // v20.66：「アップの画像が横にならない」（後藤さん連絡）の修正。端末の自動回転が
 // オフだと、横向きに持って撮ってもカメラが縦向きとして記録する場合があり、
 // v20.61の「撮ったまま保存」では縦長画像のままになっていた。調査写真は横向きが
@@ -1714,7 +1725,9 @@ function showShot(key, b64, isNew) {
   const img = $(key === 'fukei' ? 'iFukei' : 'iFuta');
   if (b64 && b64 !== 'SAVED') {
     img.src = 'data:image/jpeg;base64,' + b64; img.style.display = 'block';
-    if (key === 'futa') $('tFuta').src = img.src;
+    // 全プレビュー（蓋アップ画面・全景画面・確認画面）を同じ向きにそろえる
+    if (key === 'futa') { $('tFuta').src = img.src; $('cFuta').src = img.src; }
+    else { $('cFukei').src = img.src; }
   }
 }
 // v20.66：撮影済み画像を90度回す（横向きでない・上下逆だった場合の手直し用）
@@ -1729,7 +1742,8 @@ function rotateShot(key) {
     ctx.translate(c.width, 0); ctx.rotate(Math.PI / 2);
     ctx.drawImage(img, 0, 0);
     showShot(key, c.toDataURL('image/jpeg', PHOTO_Q).split(',')[1], true);
-    msg('画像を回しました', 1500);
+    saveDraft();
+    msg((key === 'fukei' ? '全景' : '蓋アップ') + 'を90°回しました。この向きで保存されます', 1800);
   };
   img.onerror = () => msg('画像を回せませんでした', 1800);
   img.src = 'data:image/jpeg;base64,' + b64;
