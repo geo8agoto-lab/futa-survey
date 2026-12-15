@@ -12,7 +12,11 @@
 <script src="leaflet.js"></script>
 <style>
   html, body { margin: 0; height: 100%; font-family: "Hiragino Sans", "Noto Sans JP", sans-serif; }
-  #map { position: absolute; inset: 0; }
+  #map { position: absolute; inset: 0; touch-action: none; }
+  /* v20.68：シンボル位置移動中は入力枠・凡例・上部ボタンが移動先タップを邪魔しないよう素通りさせる（見た目は薄く残す） */
+  body.movemode #panel { pointer-events: none; opacity: .45; }
+  body.movemode .legend, body.movemode .bar { pointer-events: none; opacity: .45; }
+  body.movemode #moveBanner { pointer-events: auto; opacity: 1; }
   .bar { position: absolute; top: 10px; left: 50px; right: 10px; z-index: 1000; display: flex; gap: 6px; }
   .bar input { flex: 1; min-width: 0; padding: 10px; font-size: 16px; border: 1px solid #999; border-radius: 6px; }
   .bar button { padding: 10px 12px; font-size: 15px; border: 0; border-radius: 6px; background: #1f4e78; color: #fff; }
@@ -599,7 +603,14 @@
 <script src="config.js"></script>
 <script src="device.js?v=20261214b"></script>
 <script>
-const VERSION = '端末版 v20.67';
+const VERSION = '端末版 v20.68';
+// v20.68：「シンボルの移動ができなくなっている」（後藤さん連絡）の修正。従来の
+// 「位置を移動→移動先をタップ」はそのまま残し、(1)移動指定中は入力枠・凡例・
+// 上部ボタンをタップ素通りにして移動先が枠の下でも指定できるようにし、
+// (2)Leafletのclickが来ない端末でも拾えるよう地図への直接タップ判定を追加し、
+// (3)入力中のシンボルを長押ししてそのままドラッグでも移動できるようにした。
+// 横向き（CSS90度回転）・縦向きとも座標換算は共通。横向き・画像回転など既存機能と
+// DB名・ストア名・スキーマ、未送信データそのものは不変。
 // v20.67：「アップ画像も自分で回転できるようにならないか」（後藤さん連絡）。
 // v20.66の回転ボタンは小さな文字リンクで、蓋アップ撮影後は約0.6秒で全景画面へ
 // 進むため押す間がなく、確認画面にも無かった。オレンジ色の大きなボタンにし、
@@ -868,7 +879,7 @@ function draw() {
     // v20.51：北側も本体に統合し、南側と同じ色分け（既存と新規を全状況で色分け、v20.50）で表示する
     const col = colOfPoint(p);
     const m = L.circleMarker([curLat(p), curLon(p)], { renderer, radius: 5, color: '#fff', weight: 1, fillColor: col, fillOpacity: 0.95 });
-    m.on('click', e => { if (delMode) { deleteNewPointAt(p, e && e.latlng); return; } if (moveMode || newMode || replMode) return; m.bindPopup(popupHtml(p)).openPopup(); });   // 位置指定中・置き換え中は吹き出しを出さない。新規削除モード中は削除確認へ（クリック位置に近い新規を優先）
+    m.on('click', e => { if (Date.now() < (window._suppressMapClickUntil || 0)) return; if (delMode) { deleteNewPointAt(p, e && e.latlng); return; } if (moveMode || newMode || replMode) return; m.bindPopup(popupHtml(p)).openPopup(); });   // 位置指定中・置き換え中は吹き出しを出さない。新規削除モード中は削除確認へ（クリック位置に近い新規を優先）
     m.addTo(layer);
     markers[p[0]] = { m, p };
     if (p[5] !== '新規') {
@@ -1365,6 +1376,7 @@ function moveText() {
 function startMove() {
   if (!cur) return;
   moveMode = true; document.body.classList.add('movemode'); $('moveBanner').style.display = 'block';
+  try { map.closePopup(); } catch (e) {}
   msg('移動先の位置を地図でタップしてください', 2500);
 }
 function cancelMove() { moveMode = false; document.body.classList.remove('movemode'); $('moveBanner').style.display = 'none'; }
@@ -1397,9 +1409,97 @@ function drawMove() {
 }
 map.on('click', e => {
   if (!moveMode || !cur) return;
+  if (Date.now() < (window._suppressMapClickUntil || 0)) return;
   cancelMove();
   applyMove(e.latlng.lat, e.latlng.lng, '地図で指定');
 });
+// v20.68：画面座標→地図の緯度経度（横向きCSS回転・縦向き共通）
+function clientToLatLng(cx, cy) {
+  const r = map.getContainer().getBoundingClientRect();
+  const pt = document.body.classList.contains('force-land')
+    ? L.point(r.height - (cy - r.top), cx - r.left)
+    : L.point(cx - r.left, cy - r.top);
+  return map.containerPointToLatLng(pt);
+}
+(function () {
+  const el = map.getContainer();
+  let down = null, pressTimer = null, draggingSym = false, dragLL = null;
+  const firstTouch = e => (e.touches && e.touches.length === 1) ? e.touches[0]
+    : (e.changedTouches && e.changedTouches.length === 1) ? e.changedTouches[0] : e;
+  function clearPress() { if (pressTimer) { clearTimeout(pressTimer); pressTimer = null; } }
+  function onDown(e) {
+    const f = firstTouch(e);
+    if (!f || typeof f.clientX !== 'number') return;
+    down = { x: f.clientX, y: f.clientY, t: Date.now() };
+    clearPress(); draggingSym = false; dragLL = null;
+    // 入力中のシンボルを長押ししたら、そのままドラッグで移動できる
+    if (cur && !moveMode && !newMode && $('panel').classList.contains('open')) {
+      const ll = clientToLatLng(f.clientX, f.clientY);
+      const a = map.latLngToContainerPoint(ll);
+      const b = map.latLngToContainerPoint(newPos ? [newPos.lat, newPos.lon] : [cur[2], cur[3]]);
+      if (a.distanceTo(b) <= 36) {
+        pressTimer = setTimeout(() => {
+          draggingSym = true;
+          try { map.dragging.disable(); } catch (err) {}
+          if (ring) ring.setRadius(20);
+          msg('シンボルをドラッグして移動先で離してください', 2500);
+        }, 350);
+      }
+    }
+  }
+  function onMove(e) {
+    if (!down) return;
+    const f = firstTouch(e);
+    if (!f || typeof f.clientX !== 'number') return;
+    if (!draggingSym && Math.hypot(f.clientX - down.x, f.clientY - down.y) > 12) clearPress();
+    if (draggingSym) {
+      if (e.cancelable) e.preventDefault();
+      dragLL = clientToLatLng(f.clientX, f.clientY);
+      if (ring) ring.setLatLng(dragLL);
+      if (moveLine) { map.removeLayer(moveLine); moveLine = null; }
+      moveLine = L.polyline([[cur[2], cur[3]], dragLL], { renderer, interactive: false, color: '#6a1b9a', weight: 3, dashArray: '6 6' }).addTo(map);
+    }
+  }
+  function onUp(e) {
+    clearPress();
+    const f = firstTouch(e);
+    const wasDrag = draggingSym;
+    draggingSym = false;
+    if (wasDrag) {
+      try { map.dragging.enable(); } catch (err) {}
+      if (ring) ring.setRadius(14);
+      window._suppressMapClickUntil = Date.now() + 800;
+      const ll = dragLL || (f && typeof f.clientX === 'number' ? clientToLatLng(f.clientX, f.clientY) : null);
+      down = null; dragLL = null;
+      if (ll && cur) { applyMove(ll.lat, ll.lng, 'ドラッグで指定'); drawMove(); }
+      return;
+    }
+    // 予備のタップ判定：Leafletのclickが来なくても移動先・新規位置を指定できる
+    if (down && f && typeof f.clientX === 'number'
+        && Math.hypot(f.clientX - down.x, f.clientY - down.y) <= 14
+        && Date.now() - down.t < 900) {
+      if (moveMode && cur) {
+        const ll = clientToLatLng(f.clientX, f.clientY);
+        down = null; cancelMove(); applyMove(ll.lat, ll.lng, '地図で指定');
+        return;
+      }
+      if (newMode) {
+        const ll = clientToLatLng(f.clientX, f.clientY);
+        down = null; cancelNew(); openPanel(newPoint(ll.lat, ll.lng));
+        msg('新規登録：① 蓋アップから撮影してください', 2500);
+        return;
+      }
+    }
+    down = null;
+  }
+  el.addEventListener('touchstart', onDown, { passive: true });
+  el.addEventListener('touchmove', onMove, { passive: false });
+  el.addEventListener('touchend', onUp, { passive: true });
+  el.addEventListener('touchcancel', () => { clearPress(); draggingSym = false; down = null; try { map.dragging.enable(); } catch (err) {} if (ring) ring.setRadius(14); }, { passive: true });
+  el.addEventListener('mousedown', onDown);
+  el.addEventListener('mousemove', onMove);
+  el.addEventListener('mouseup', onUp);
+})();
 
 // 蓋口径 08「1000×1000」を選んだら備考に「蓋寸法は1000×1000」を自動で入れる（後藤さん指示）。
 // 他のコメントがあれば「、」で区切って並べ、同じ文は二重に入れない。
@@ -1526,8 +1626,15 @@ function keepVisible() {
   if (!cur) return;
   const pr = $('panel').getBoundingClientRect();
   const W = window.innerWidth, Hh = window.innerHeight;
-  const side = pr.left > 0 && pr.top <= 1;
-  const target = side ? L.point(pr.left / 2, Hh / 2) : L.point(W / 2, Math.max(80, pr.top / 2 + 30));
+  let target;
+  if (document.body.classList.contains('force-land')) {
+    // v20.68：回転後のレイアウト座標で、入力枠（右側）に隠れない左側中央へ
+    const sz = map.getSize();
+    target = L.point(Math.max(70, (sz.x - pr.height) / 2), sz.y / 2);
+  } else {
+    const side = pr.left > 0 && pr.top <= 1;
+    target = side ? L.point(pr.left / 2, Hh / 2) : L.point(W / 2, Math.max(80, pr.top / 2 + 30));
+  }
   const pt = map.latLngToContainerPoint(newPos ? [newPos.lat, newPos.lon] : [cur[2], cur[3]]);
   map.panBy(pt.subtract(target), { animate: false });
 }
