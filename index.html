@@ -284,6 +284,58 @@
     .leaflet-popup-content { max-height: 72dvh; overflow-y: auto; }
     #undoBar { bottom: 12px; font-size: 14px; padding: 8px 12px; }
   }
+
+  /* v20.64：端末の自動回転・orientation.lockが効かない場合の確実な横向き。
+     画面全体(body)をCSSで90度回す。端末を横に持てば横長画面として使える。
+     body内では横方向の長さ=100dvh、縦方向=100dvw になるため、各枠の寸法も
+     それに合わせて上書きする（vw/vhは回転前の画面基準のままのため）。 */
+  body.force-land { position: fixed; top: 0; left: 0; width: 100dvh; height: 100dvw;
+    transform-origin: 0 0; transform: translateY(100dvh) rotate(-90deg); overflow: hidden; }
+  body.force-land .bar { top: 6px; left: 50px; right: 6px; gap: 4px; max-width: none; }
+  body.force-land .bar input { font-size: 15px; padding: 8px; }
+  body.force-land .bar button { font-size: 14px; padding: 8px 10px; white-space: nowrap; }
+  body.force-land .bar button.office { display: none; }
+  body.force-land .legend { bottom: 8px; left: 6px; font-size: 10px; line-height: 1.4; padding: 4px 6px;
+            max-width: 44%; max-height: 44%; }
+  body.force-land .dot { width: 7px; height: 7px; }
+  body.force-land #msg { top: 48px; font-size: 13px; padding: 6px 10px; max-width: 90%; }
+  body.force-land #newBanner, body.force-land #moveBanner, body.force-land #replBanner { top: 48px; font-size: 13px; padding: 7px 10px; }
+  body.force-land .lbox { padding: 14px 18px; width: min(420px, 92%); max-height: 94%; }
+  body.force-land #lgBtn { padding: 11px; font-size: 16px; }
+  body.force-land .wbox { padding: 14px; width: min(520px, 94%); max-height: 94%; }
+  body.force-land .wbox button { padding: 11px; }
+  body.force-land #panel { top: 0; left: auto; right: 0; bottom: 0; height: auto;
+           width: 44%; min-width: 330px; max-width: 450px;
+           border-radius: 0; box-shadow: -4px 0 16px rgba(0,0,0,.25); }
+  body.force-land #list { top: 0; right: auto; bottom: 0; height: auto;
+          width: 40%; min-width: 320px; max-width: 430px;
+          border-radius: 0; box-shadow: 4px 0 16px rgba(0,0,0,.25); }
+  body.force-land #chk { top: 0; right: auto; bottom: 0; height: auto;
+         width: 56%; min-width: 360px; border-radius: 0; box-shadow: 4px 0 16px rgba(0,0,0,.25); }
+  body.force-land #dl, body.force-land #repl { max-height: 96%; }
+  body.force-land #cmp { width: 44%; }
+  body.force-land .head { padding: 8px 14px 6px; }
+  body.force-land .head h2 { font-size: 17px; display: inline; }
+  body.force-land .head .sub { font-size: 12px; display: inline; margin-left: 8px; }
+  body.force-land .steps { margin-top: 5px; }
+  body.force-land .steps div { font-size: 11px; padding: 3px 0; }
+  body.force-land .body { padding: 10px 14px; }
+  body.force-land .step h3 { font-size: 16px; }
+  body.force-land .hint { font-size: 13px; margin-bottom: 8px; }
+  body.force-land .cam { padding: 13px; font-size: 17px; }
+  body.force-land .gal { margin-top: 8px; }
+  body.force-land .prev { width: 100%; height: auto; max-height: 38dvw; aspect-ratio: auto; }
+  body.force-land .shots2 img, body.force-land .confirm .imgs img { max-height: 30dvw; }
+  body.force-land .okbtn { padding: 12px; font-size: 17px; margin-top: 9px; }
+  body.force-land .notgt { margin-top: 12px; padding: 11px; font-size: 15px; }
+  body.force-land .skip { margin-top: 14px; }
+  body.force-land #svForm { display: block; }
+  body.force-land select, body.force-land input[type=text], body.force-land input[type=number],
+  body.force-land input[type=password], body.force-land textarea { font-size: 16px; padding: 9px; }
+  body.force-land .foot { padding: 8px 14px; }
+  body.force-land .foot button { font-size: 16px; padding: 11px 6px; }
+  body.force-land .leaflet-popup-content { max-height: 72dvw; overflow-y: auto; }
+  body.force-land #undoBar { bottom: 12px; font-size: 14px; padding: 8px 12px; max-width: 92%; }
 </style>
 </head>
 <body>
@@ -535,31 +587,34 @@
 <script src="config.js"></script>
 <script src="device.js?v=20261214b"></script>
 <script>
-const VERSION = '端末版 v20.63';
-// v20.63：横向きにならない問題の修正（後藤さん連絡「ならない」）。manifestの
-// orientation:any は、ホーム画面アイコン（インストール済み）側にすぐ反映されず、
-// 端末の自動回転がオフでも画面は回らない。そこで画面内の「横向き」ボタンで、
-// 全画面化＋screen.orientation.lock('landscape') により強制的に横向き固定する。
-// もう一度押すと解除。DB名・ストア名・スキーマ、未送信データそのものは不変。
-async function toggleLandscape() {
+const VERSION = '端末版 v20.64';
+// v20.64：v20.63の全画面化＋screen.orientation.lockでも横にならなかった
+// （後藤さん連絡「ならない」）。ホーム画面アイコン（standalone）や自動回転オフの
+// 端末ではlockが拒否されるため、確実な方法として画面全体(body)をCSSで90度回す
+// 方式に変更。ボタンを押すとその場で横長画面になり、端末を横に持って使う。
+// もう一度押すと縦に戻る。地図のタップ・ドラッグ座標は回転に合わせて補正する。
+// DB名・ストア名・スキーマ、未送信データそのものは不変。
+(function () {
+  // Leafletの座標取得を回転に合わせて補正（タップ位置・ドラッグ方向を正しくする）
   try {
-    if (screen.orientation && /^landscape/.test(screen.orientation.type || '')) {
-      try { screen.orientation.unlock(); } catch (e) {}
-      if (document.fullscreenElement) { try { await document.exitFullscreen(); } catch (e) {} }
-      setTimeout(() => { try { map.invalidateSize(); } catch (e) {} }, 350);
-      return;
-    }
-    try { await screen.orientation.lock('landscape'); }
-    catch (e) {
-      await document.documentElement.requestFullscreen({ navigationUI: 'hide' })
-        .catch(() => document.documentElement.requestFullscreen());
-      await screen.orientation.lock('landscape');
-    }
-    msg('横向きにしました', 1800);
-  } catch (e) {
-    msg('横向きにできませんでした。端末の自動回転をオンにしてください', 4500);
-  }
+    const orig = L.DomEvent.getMousePosition;
+    L.DomEvent.getMousePosition = function (e, container) {
+      const pt = orig.call(this, e, container);
+      if (document.body.classList.contains('force-land') && container) {
+        const r = container.getBoundingClientRect();
+        return L.point(r.height - pt.y, pt.x);
+      }
+      return pt;
+    };
+  } catch (e) {}
+})();
+function toggleLandscape() {
+  const on = document.body.classList.toggle('force-land');
+  const b = document.getElementById('bRot');
+  if (b) b.textContent = on ? '縦向き' : '横向き';
+  setTimeout(() => { try { map.invalidateSize(); } catch (e) {} try { keepVisible(); } catch (e) {} }, 60);
   setTimeout(() => { try { map.invalidateSize(); } catch (e) {} }, 350);
+  if (on) msg('横向きにしました。端末を横に持ってください', 2500);
 }
 try { document.getElementById('lgVer').textContent = VERSION; } catch (e) {}
 const PHOTO_MAX = 1280;   // 写真の長辺(px)。小さいほど送信が速い
