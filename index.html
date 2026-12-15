@@ -234,6 +234,56 @@
     .prev { height: 30vh; }
     .confirm .imgs img { max-height: none; }
   }
+  /* v20.62：スマホ横向き（高さ500px以下）対応。横にすると幅700px以上になって
+     タブレット扱いになり、社内向けボタンが出て上部が混み、ログイン枠や凡例が
+     画面からはみ出していた。横向きスマホでは現場用ボタンだけにし、各枠を
+     画面の高さに収まるよう小さく・スクロール可能にした */
+  .lbox, .wbox { max-height: 94dvh; overflow-y: auto; box-sizing: border-box; }
+  #dl, #repl { max-height: 96dvh; }
+  @media (orientation: landscape) and (max-height: 500px) {
+    .bar { top: 6px; left: 50px; right: 6px; gap: 4px; max-width: none; }
+    .bar input { font-size: 15px; padding: 8px; }
+    .bar button { font-size: 14px; padding: 8px 10px; white-space: nowrap; }
+    .bar button.office { display: none; }   /* 現場では使わない社内向けは横向きスマホでも出さない */
+    .legend { bottom: 8px; left: 6px; font-size: 10px; line-height: 1.4; padding: 4px 6px;
+              max-width: 44vw; max-height: 44dvh; }
+    .dot { width: 7px; height: 7px; }
+    #msg { top: 48px; font-size: 13px; padding: 6px 10px; }
+    #newBanner, #moveBanner, #replBanner { top: 48px; font-size: 13px; padding: 7px 10px; }
+    .lbox { padding: 14px 18px; width: min(420px, 92vw); }
+    #lgBtn { padding: 11px; font-size: 16px; }
+    .wbox { padding: 14px; width: min(520px, 94vw); }
+    .wbox button { padding: 11px; }
+    #panel { top: 0; left: auto; right: 0; bottom: 0; height: auto;
+             width: 44vw; min-width: 330px; max-width: 450px;
+             border-radius: 0; box-shadow: -4px 0 16px rgba(0,0,0,.25); }
+    #list { top: 0; right: auto; bottom: 0; height: auto;
+            width: 40vw; min-width: 320px; max-width: 430px;
+            border-radius: 0; box-shadow: 4px 0 16px rgba(0,0,0,.25); }
+    #chk { top: 0; right: auto; bottom: 0; height: auto;
+           width: 56vw; min-width: 360px; border-radius: 0; box-shadow: 4px 0 16px rgba(0,0,0,.25); }
+    .head { padding: 8px 14px 6px; }
+    .head h2 { font-size: 17px; display: inline; }
+    .head .sub { font-size: 12px; display: inline; margin-left: 8px; }
+    .steps { margin-top: 5px; }
+    .steps div { font-size: 11px; padding: 3px 0; }
+    .body { padding: 10px 14px; }
+    .step h3 { font-size: 16px; }
+    .hint { font-size: 13px; margin-bottom: 8px; }
+    .cam { padding: 13px; font-size: 17px; }
+    .gal { margin-top: 8px; }
+    .prev { width: 100%; height: auto; max-height: 38dvh; aspect-ratio: auto; }
+    .shots2 img, .confirm .imgs img { max-height: 30dvh; }
+    .okbtn { padding: 12px; font-size: 17px; margin-top: 9px; }
+    .notgt { margin-top: 12px; padding: 11px; font-size: 15px; }
+    .skip { margin-top: 14px; }
+    #svForm { display: block; }
+    select, input[type=text], input[type=number], input[type=password], textarea { font-size: 16px; padding: 9px; }
+    .foot { padding: 8px 14px; }
+    .foot button { font-size: 16px; padding: 11px 6px; }
+    .leaflet-popup-content { max-height: 72dvh; overflow-y: auto; }
+    #undoBar { bottom: 12px; font-size: 14px; padding: 8px 12px; }
+  }
 </style>
 </head>
 <body>
@@ -483,7 +533,7 @@
 <script src="config.js"></script>
 <script src="device.js?v=20261214b"></script>
 <script>
-const VERSION = '端末版 v20.61';
+const VERSION = '端末版 v20.62';
 try { document.getElementById('lgVer').textContent = VERSION; } catch (e) {}
 const PHOTO_MAX = 1280;   // 写真の長辺(px)。小さいほど送信が速い
 const PHOTO_Q = 0.8;     // JPEG画質
@@ -580,6 +630,11 @@ function savedView() { try { return JSON.parse(localStorage.getItem('futaView') 
 function urlParam(cb) {
   try { google.script.url.getLocation(loc => cb((loc && loc.parameter) || {})); } catch (e) { cb({}); }
 }
+// v20.62：スマホ横向きで画面を使いやすくした（後藤さん指示「マンホール調査の画面を
+// 横にしたい」）。横向きスマホ（高さ500px以下）では社内向けボタンを出さず、上部ボタン・
+// 凡例・ログイン枠・入力枠・写真プレビューが画面に収まるようCSSを調整。回転時は
+// 地図サイズを合わせ直す。manifestに orientation:any を明記し、ホーム画面から開いても
+// 横向きにできるようにした。DB名・ストア名・スキーマ、未送信データそのものは不変。
 // v20.61：Androidで横向きに撮っても縦向きになり切り取られる問題の修正（後藤さん指示
 // 「横に撮ったらそのまま保存して欲しい」）。写真は縦横比を変えず、切り出さずに保存する。
 // 横向きは横向きのまま、縦向きは縦向きのまま。EXIFの向きはIFD0だけでなくExif IFD・IFD1も
@@ -1336,6 +1391,9 @@ function keepVisible() {
   map.panBy(pt.subtract(target), { animate: false });
 }
 window.addEventListener('resize', () => setTimeout(keepVisible, 300));
+// v20.62：端末を横向き／縦向きに回したら地図の大きさを合わせ直す（回した直後は
+// サイズ確定が遅れる端末があるため少し待ってから）。入力中の人孔も見える位置へ戻す
+window.addEventListener('orientationchange', () => setTimeout(() => { try { map.invalidateSize(); } catch (e) {} keepVisible(); }, 350));
 function closePanel() {
   $('panel').classList.remove('open'); store.del('futaDraft'); cur = null;
   if (ring) { map.removeLayer(ring); ring = null; }
