@@ -336,6 +336,11 @@
   body.force-land .foot button { font-size: 16px; padding: 11px 6px; }
   body.force-land .leaflet-popup-content { max-height: 72dvw; overflow-y: auto; }
   body.force-land #undoBar { bottom: 12px; font-size: 14px; padding: 8px 12px; max-width: 92%; }
+  /* v20.65：横向き時のリスト・入力枠などのスクロールが画面全体へ連鎖しないようにする */
+  body.force-land .body, body.force-land #litems, body.force-land #chkItems,
+  body.force-land #chkDetail, body.force-land #ccBody, body.force-land #replBody,
+  body.force-land .legend, body.force-land .lbox, body.force-land .wbox,
+  body.force-land .leaflet-popup-content { overscroll-behavior: contain; }
 </style>
 </head>
 <body>
@@ -587,7 +592,15 @@
 <script src="config.js"></script>
 <script src="device.js?v=20261214b"></script>
 <script>
-const VERSION = '端末版 v20.64';
+const VERSION = '端末版 v20.65';
+// v20.65：横向き（CSS90度回転）で「スクロールがおかしい」（後藤さん連絡）の修正。
+// 原因は2つ。①Leafletのドラッグ（Draggable）はgetMousePositionを通さず
+// clientX/clientYを直接使うため、指の移動方向が90度ずれたまま地図が動き、
+// さらに親要素の倍率（_parentScale）が回転で縦横逆になって速さも歪んでいた。
+// ②getMousePositionも同じ倍率で割るため、v20.64の補正ではタップ位置が
+// 中心以外でずれていた。どちらも画面座標から回転後の座標へ直接換算するよう直した。
+// ピンチズームはgetMousePosition経由なので①②の修正で中心も正しくなる。
+// DB名・ストア名・スキーマ、未送信データそのものは不変。
 // v20.64：v20.63の全画面化＋screen.orientation.lockでも横にならなかった
 // （後藤さん連絡「ならない」）。ホーム画面アイコン（standalone）や自動回転オフの
 // 端末ではlockが拒否されるため、確実な方法として画面全体(body)をCSSで90度回す
@@ -595,16 +608,43 @@ const VERSION = '端末版 v20.64';
 // もう一度押すと縦に戻る。地図のタップ・ドラッグ座標は回転に合わせて補正する。
 // DB名・ストア名・スキーマ、未送信データそのものは不変。
 (function () {
-  // Leafletの座標取得を回転に合わせて補正（タップ位置・ドラッグ方向を正しくする）
+  const land = () => document.body.classList.contains('force-land');
+  // 画面座標(clientX,clientY) → 回転後のレイアウト座標。
+  // bodyは translateY(100dvh) rotate(-90deg) なので、
+  // レイアウトx = 画面高さ - 画面y、レイアウトy = 画面x（コンテナ左上基準）。
   try {
     const orig = L.DomEvent.getMousePosition;
     L.DomEvent.getMousePosition = function (e, container) {
-      const pt = orig.call(this, e, container);
-      if (document.body.classList.contains('force-land') && container) {
+      if (land() && container && e && typeof e.clientX === 'number') {
         const r = container.getBoundingClientRect();
-        return L.point(r.height - pt.y, pt.x);
+        return L.point(r.height - (e.clientY - r.top), e.clientX - r.left);
       }
-      return pt;
+      return orig.call(this, e, container);
+    };
+  } catch (e) {}
+  // 地図ドラッグ：DraggableはclientX/clientYの差分をそのまま使うため、
+  // 指の移動(dx,dy)を回転後の座標系の移動(-dy,dx)になるよう開始点をずらす。
+  // 倍率(_parentScale)は回転で縦横が入れ替わって歪むため横向き時は1にする。
+  try {
+    const proto = L.Draggable.prototype;
+    const origDown = proto._onDown;
+    const origMove = proto._onMove;
+    proto._onDown = function (e) {
+      const r = origDown.call(this, e);
+      if (this._startPoint) this._rotStartPoint = this._startPoint.clone();
+      if (land()) this._parentScale = { x: 1, y: 1 };
+      return r;
+    };
+    proto._onMove = function (e) {
+      if (land() && this._rotStartPoint && !(e.touches && e.touches.length > 1)) {
+        const f = (e.touches && e.touches.length === 1) ? e.touches[0] : e;
+        if (f && typeof f.clientX === 'number') {
+          const dx = f.clientX - this._rotStartPoint.x;
+          const dy = f.clientY - this._rotStartPoint.y;
+          this._startPoint = L.point(f.clientX + dy, f.clientY - dx);
+        }
+      }
+      return origMove.call(this, e);
     };
   } catch (e) {}
 })();
