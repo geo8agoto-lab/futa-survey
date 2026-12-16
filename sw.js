@@ -1,5 +1,6 @@
 // 蓋調査マップ 端末版：電波がなくてもページと保存した地図を開けるようにする
-const VER = 'futa-app-v20.70';
+const VER = 'futa-app-v20.71';
+const BACKUP = 'futa-backup-v1';   // v20.71：未送信の控え。版の掃除で消さない
 const TILES = 'futa-tiles';
 const ASSETS = ['./', './index.html', './device.js', './config.js', './leaflet.js', './leaflet.css', './manifest.json',
   './icon-192.png', './icon-512.png', './images/layers.png', './images/layers-2x.png',
@@ -10,7 +11,7 @@ self.addEventListener('install', e => {
   e.waitUntil(caches.open(VER).then(c => c.addAll(ASSETS)).then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', e => {
-  e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== VER && k !== TILES).map(k => caches.delete(k))))
+  e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== VER && k !== TILES && k !== BACKUP).map(k => caches.delete(k))))
     .then(() => self.clients.claim())
     .then(() => self.clients.matchAll({ type: 'window' }).then(cs => cs.forEach(c => { try { c.navigate(c.url); } catch (x) {} }))));
 });

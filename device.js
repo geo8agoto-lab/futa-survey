@@ -214,6 +214,7 @@
           }
           if (orphanKeys.length) S.queue.sort((a, b) => a.id - b.id);
         } catch (e) { /* 救出に失敗しても通常の読み込みは止めない。次回また試みる */ }
+        await backupRescue(new Set((syncRec && syncRec.ids) || []));   // v20.71：別保存先の控えからも戻す
         // 採番が未送信の最大番号より小さいと、次の登録で番号が重なって上書きされるため合わせる
         S.queue.forEach(o => { if (o && o.id != null && o.id > (S.seq || 0)) S.seq = o.id; });
         loaded.queue = true;
@@ -236,6 +237,90 @@
     return readyP;
   }
   S.ready = ensureReady().catch(() => {});   // 起動時にも一度読んでおく（失敗しても、ログイン時に読み直す）
+
+  // v20.71：消失対策。未送信の控えを IndexedDB とは別の保存先（Cache Storage）にも残す。
+  // どちらか一方が読めなくなっても、もう一方から未送信を戻せる。送信が確認できたら控えは消す
+  // （サーバーが本当の控えになるため。容量を圧迫しない）。sw.js の掃除でも消さないよう除外済み。
+  const BACKUP_CACHE = 'futa-backup-v1';
+  async function backupPut(op) {
+    try {
+      if (!window.caches || !op || op.id == null) return false;
+      const c = await caches.open(BACKUP_CACHE);
+      await c.put('https://futa-backup.invalid/q/' + op.id,
+        new Response(JSON.stringify(op), { headers: { 'Content-Type': 'application/json' } }));
+      return true;
+    } catch (e) { return false; }
+  }
+  async function backupDel(id) {
+    try {
+      if (!window.caches) return;
+      const c = await caches.open(BACKUP_CACHE);
+      await c.delete('https://futa-backup.invalid/q/' + id);
+    } catch (e) {}
+  }
+  async function backupRescue(doneIds) {
+    // 控えにあって未送信一覧に無い分を戻す（送信済みの控えに載っている分は戻さない）
+    let rescued = 0;
+    try {
+      if (!window.caches) return 0;
+      const c = await caches.open(BACKUP_CACHE);
+      const reqs = await c.keys();
+      const have = new Set(S.queue.map(o => o.id));
+      for (const req of reqs) {
+        const m = String(req.url || '').match(/\/q\/(\d+)$/);
+        if (!m) continue;
+        const id = Number(m[1]);
+        if (have.has(id) || (doneIds && doneIds.has(id))) continue;
+        try {
+          const res = await c.match(req);
+          const op = res ? await res.json() : null;
+          if (op && op.id != null && !have.has(op.id)) {
+            S.queue.push(op); have.add(op.id); rescued++;
+            try { await kset('q:' + op.id, op, []); persistedIds.add(op.id); } catch (e) {}
+          }
+        } catch (e) {}
+      }
+      if (rescued) S.queue.sort((a, b) => a.id - b.id);
+    } catch (e) {}
+    return rescued;
+  }
+  // v20.71：登録の保存は「書けたことを読み戻して確かめる」までを必須にする。
+  // 大きな地図データの保存で失敗しても登録自体は失敗扱いにしない（未送信が残ることが最優先）。
+  async function saveQueueDurable(newOp) {
+    await ensureReady();
+    await kset('seq', S.seq);                       // 採番を先に残す（番号の重なり・上書き防止）
+    if (newOp && newOp.id != null && !persistedIds.has(newOp.id)) {
+      await kset('q:' + newOp.id, newOp);
+      persistedIds.add(newOp.id);
+    }
+    for (const op of S.queue) {
+      if (op && op.id != null && !persistedIds.has(op.id)) { await kset('q:' + op.id, op); persistedIds.add(op.id); }
+    }
+    await kset('queueIds', S.queue.map(o => o.id).concat(missingIds));
+    if (newOp && newOp.id != null) {
+      const back = await kget('q:' + newOp.id);     // 読み戻して確認できなければ登録を進めない
+      const ids = await kget('queueIds');
+      if (!back || back.id !== newOp.id || !Array.isArray(ids) || ids.indexOf(newOp.id) < 0) {
+        const x = new Error('端末への保存を確認できませんでした。この画面を閉じず、もう一度「登録」を押してください。ブラウザの「Webサイトデータ」は消さないでください');
+        x.saveFail = true; throw x;
+      }
+      await backupPut(newOp);                        // 別保存先への控え（失敗しても登録は止めない）
+    }
+    badge();
+  }
+  let dataSaveTimer = null;
+  function saveDataLater() {                         // 地図データの保存は登録を待たせない（失敗しても未送信は残る）
+    if (dataSaveTimer) return;
+    dataSaveTimer = setTimeout(() => {
+      dataSaveTimer = null;
+      (async () => {
+        try { await kset('tmap', S.tmap, []); } catch (e) {}
+        try { await kset('me', S.me || '', []); } catch (e) {}
+        if (S.data) { try { await kset('data', S.data, []); } catch (e) {} }
+        try { await kset('lastDelete', S.lastDelete || null, []); } catch (e) {}
+      })();
+    }, 300);
+  }
   async function saveAll(quick) {
     const W = quick ? [] : undefined;   // 送信の最後は長く待たず、だめなら進捗保存に任せる
     await ensureReady();   // まだ読めていなければ、ここで読み直してから保存する（未送信分を上書きで消さないため）
@@ -460,16 +545,21 @@
       }
       p[12] = ids; p[14] = 1;                          // 14：端末で変更あり（未送信）
       S.queue.push(op);
-      await saveAll();
+      await saveQueueDurable(op);   // v20.71：保存を確認してから画面を進める
+      saveDataLater();
+      scheduleAutoSend();
       return { ok: true, mslink: ms, isNew: !!op.tmp, status: p[4], draft: p[11], ids: ids, sv: p[13] };
     },
 
     async resetSurvey(ms, token) {
       await ensureReady();
       const p = ptOf(ms);
-      S.queue.push({ id: ++S.seq, fn: 'resetSurvey', at: nowIso(), ms: String(ms) });
+      const op = { id: ++S.seq, fn: 'resetSurvey', at: nowIso(), ms: String(ms) };
+      S.queue.push(op);
       if (p) { p[4] = ''; p[11] = null; p[12] = {}; p[13] = {}; p[14] = 1; }
-      await saveAll();
+      await saveQueueDurable(op);
+      saveDataLater();
+      scheduleAutoSend();
       return { ok: true };
     },
 
@@ -501,6 +591,7 @@
       }
       S.lastDelete = snap;
       await saveAll();
+      scheduleAutoSend();
       return { ok: true, ms: ms, undoMs: UNDO_HOLD_MS - 5000 };
     },
 
@@ -625,6 +716,68 @@
     url: { getLocation(cb) { const prm = {}; new URLSearchParams(location.search).forEach((v, k) => { prm[k] = v; }); cb({ parameter: prm }); } },
   } };
 
+
+  // v20.71：登録のたびに自動送信（未送信をためないのが一番の消失対策）。
+  // 画面の再読み込みはせず、裏で1件ずつ送る。失敗したら端末に残し、未送信件数を常時表示する。
+  let autoTimer = null, autoSending = false;
+  function scheduleAutoSend(delay) {
+    if (autoTimer) return;
+    autoTimer = setTimeout(() => { autoTimer = null; autoSend(); }, delay == null ? 1200 : delay);
+  }
+  async function autoSend() {
+    if (autoSending || S.syncing) return;
+    if (navigator.onLine === false) { badge(); return; }
+    if (typeof TOKEN === 'undefined' || !TOKEN) return;
+    try { await ensureReady(); } catch (e) { return; }
+    if (!S.queue.length) { badge(); return; }
+    autoSending = true; badge();
+    let sent = 0;
+    try {
+      while (S.queue.length) {
+        const op = S.queue[0];
+        if (op.fn === 'deletePoint' && op.holdUntil && Date.now() < op.holdUntil) break;   // 取り消し待ちは送らない
+        try {
+          if (op.fn === 'saveSurvey') {
+            const d = Object.assign({}, op.d, { token: TOKEN });
+            if (S.tmap[d.mslink]) d.mslink = S.tmap[d.mslink];
+            let tmpKey = op.tmp || null;
+            if (op.tmp && S.tmap[op.tmp]) { d.isNew = false; d.mslink = S.tmap[op.tmp]; }
+            if (/^仮/.test(String(d.mslink))) {
+              const lp = ptOf(d.mslink);
+              if (!d.temp && lp && lp[5] === '新規') { tmpKey = String(d.mslink); d.isNew = true; d.mslink = ''; }
+              else break;   // 正式番号が分かるまで待つ（手動の「ドライブに更新」で扱う）
+            }
+            const r = await api('saveSurvey', [d]);
+            if (tmpKey) S.tmap[tmpKey] = String(r.mslink);
+          } else if (op.fn === 'resetSurvey') {
+            const ms = S.tmap[op.ms] || op.ms;
+            if (!/^仮/.test(ms)) await api('resetSurvey', [ms, TOKEN]);
+          } else if (op.fn === 'deletePoint') {
+            const ms = S.tmap[op.ms] || op.ms;
+            if (!/^仮/.test(ms)) {
+              await api('deletePoint', [ms, TOKEN]);
+              if (S.lastDelete && S.lastDelete.deleteOpId === op.id) S.lastDelete.sent = true;
+            }
+          } else break;
+        } catch (e) {
+          break;   // 通信・サーバーエラー時は端末に残して次回に送る（二重送信を避ける）
+        }
+        S.queue.shift(); sent++; S.syncDone.push(op.id);
+        if (op.d) op.d = null;
+        try { await kdel('q:' + op.id, []); persistedIds.delete(op.id); } catch (e) {}
+        await backupDel(op.id);   // サーバー到着を確認できたので控えは消す
+        await saveProgress();
+        try { await kset('queueIds', S.queue.map(o => o.id).concat(missingIds), []); } catch (e) {}
+        badge();
+        await new Promise(w => setTimeout(w, 20));
+      }
+    } finally {
+      autoSending = false; badge();
+      if (sent) { try { msg('自動送信しました（' + sent + '件）。未送信 ' + S.queue.length + '件', 2500); } catch (e) {} }
+      if (S.queue.length && navigator.onLine !== false) scheduleAutoSend(60000);   // 残りは1分後にまた試す
+    }
+  }
+
   // ---------- 「ドライブに更新」 ----------
   async function sync(autoRetry) {   // autoRetry：接続切れで自動再開した回数（ボタンから押したときは未指定）
     if (S.syncing) return;
@@ -697,6 +850,7 @@
           S.queue.shift(); done++; S.syncDone.push(op.id); netStreak = 0;
           if (op.d) op.d = null;   // 送れた分の写真をメモリから手放す
           try { await kdel('q:' + op.id, []); persistedIds.delete(op.id); } catch (e) {}
+          await backupDel(op.id);
           break;
         } catch (e) {
           if (retryable && attempt === 0 && (e.net || e.timeout) && !idbLost(e)
@@ -867,8 +1021,9 @@
   function badge() {
     const b = document.getElementById('dvBox'); if (!b) return;
     const n = S.queue.length + missingIds.length;   // v20.70：中身が読めなかった分も未送信として数える（消えたように見せない）
-    document.getElementById('dvCount').textContent = S.syncing ? '送信中…' : (n ? '未送信 ' + n + '件' : '未送信なし');
-    document.getElementById('dvCount').style.color = n ? '#b45309' : '#2e7d32';
+    document.getElementById('dvCount').textContent = (S.syncing || autoSending) ? '送信中…' : (n ? '未送信 ' + n + '件' : '未送信なし');
+    document.getElementById('dvCount').style.color = n ? '#c62828' : '#2e7d32';
+    document.getElementById('dvCount').style.fontWeight = n ? 'bold' : 'normal';
     document.getElementById('dvNet').textContent = navigator.onLine === false ? '圏外' : '電波あり';
     document.getElementById('dvNet').style.background = navigator.onLine === false ? '#9e9e9e' : '#1e88e5';
   }
@@ -911,7 +1066,13 @@
     document.getElementById('dvTiles').onclick = saveTiles;
     document.getElementById('dvTest').onclick = ev => { ev.preventDefault(); diagnose(); };
     document.getElementById('dvExport').onclick = ev => { ev.preventDefault(); exportQueue(); };
-    window.addEventListener('online', badge); window.addEventListener('offline', badge);
+    window.addEventListener('online', () => { badge(); scheduleAutoSend(500); });   // v20.71：電波が戻ったら自動送信
+    window.addEventListener('offline', badge);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) scheduleAutoSend(500); });
+    setInterval(() => { if (S.queue.length) scheduleAutoSend(0); }, 60000);
+    window.addEventListener('beforeunload', e => {
+      if (S.queue.length) { e.preventDefault(); e.returnValue = '未送信が' + S.queue.length + '件あります'; }
+    });
     S.ready.then(badge);
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', addUi); else addUi();
@@ -924,6 +1085,6 @@
         .then(r => { try { r.update(); } catch (e) {} }).catch(() => {});
     });
   }
-  window.futaDevice = { sync: sync, saveTiles: saveTiles, diagnose: diagnose, exportQueue: exportQueue, api: api, S: S,
+  window.futaDevice = { sync: sync, autoSend: autoSend, scheduleAutoSend: scheduleAutoSend, saveTiles: saveTiles, diagnose: diagnose, exportQueue: exportQueue, api: api, S: S,
     ensureReady: ensureReady, onIdbStatus: cb => { idbStatusCb = cb; } };
 })();

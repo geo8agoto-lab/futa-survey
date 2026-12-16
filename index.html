@@ -601,9 +601,15 @@
 </div>
 
 <script src="config.js"></script>
-<script src="device.js?v=20261216b"></script>
+<script src="device.js?v=20261216c"></script>
 <script>
-const VERSION = '端末版 v20.70';
+const VERSION = '端末版 v20.71';
+// v20.71：データ消失対策（後藤さん指示「これからの対策を打ってください」「バックアップは？」）。
+// (1)登録は端末保存を読み戻して確認してから画面を進め、確認できなければ警告して止める。
+// (2)登録のたびに裏で自動送信し、未送信をためない（失敗時は端末に残し件数を常時表示、
+// 電波回復・画面復帰・1分ごとに再試行）。(3)未送信の控えをIndexedDBとは別の保存先
+// （Cache Storage）にも残し、読み込み時にどちらかから戻す。送信確認後に控えは消す。
+// (4)大きな地図データの保存は登録を待たせない。DB名・ストア名・バージョン、既存機能は不変。
 // v20.70：「iPhoneで約25件消えた」（後藤さん連絡）の救出・再発防止。登録の保存が
 // 1件の記録を書いた直後・一覧更新前に止まると、中身は端末に残っているのに画面に
 // 出ず消えたように見えるため、読み込み時に保存場所の q: 記録を全部見て一覧に無い
@@ -1933,7 +1939,7 @@ function send() {
     .withFailureHandler(e => {
       btn.disabled = false; btn.textContent = '再登録';
       if (needLogin(e)) { saveDraft(); showLogin('ログインの期限が切れました。ログイン後に「再登録」を押してください'); return; }
-      msg('登録できませんでした（電波を確認して再登録）：' + e.message, 4000);
+      msg('⚠ 登録できていません。この画面を閉じずに「再登録」を押してください：' + e.message, 8000);
     })
     .saveSurvey(Object.assign(d, { token: TOKEN }));
 }
