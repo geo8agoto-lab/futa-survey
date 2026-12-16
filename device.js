@@ -720,17 +720,22 @@
   // v20.71：登録のたびに自動送信（未送信をためないのが一番の消失対策）。
   // 画面の再読み込みはせず、裏で1件ずつ送る。失敗したら端末に残し、未送信件数を常時表示する。
   let autoTimer = null, autoSending = false;
+  // v20.72：自動送信と手動「ドライブに更新」が同時に走ると、同じ1件を二重に送り、
+  // 先頭を消す処理で次の未送信まで消してしまう恐れがあるため、送信は常に1つだけにする。
+  function removeOp(op) { const ix = S.queue.indexOf(op); if (ix >= 0) S.queue.splice(ix, 1); }
   function scheduleAutoSend(delay) {
     if (autoTimer) return;
     autoTimer = setTimeout(() => { autoTimer = null; autoSend(); }, delay == null ? 1200 : delay);
   }
   async function autoSend() {
     if (autoSending || S.syncing) return;
-    if (navigator.onLine === false) { badge(); return; }
-    if (typeof TOKEN === 'undefined' || !TOKEN) return;
-    try { await ensureReady(); } catch (e) { return; }
-    if (!S.queue.length) { badge(); return; }
-    autoSending = true; badge();
+    // 読み込みを待つ前に送信中にする（その間に手動送信が始まって重ならないように）
+    autoSending = true; S.syncing = true; badge();
+    const stopAuto = () => { autoSending = false; S.syncing = false; badge(); };
+    if (navigator.onLine === false) { stopAuto(); return; }
+    if (typeof TOKEN === 'undefined' || !TOKEN) { stopAuto(); return; }
+    try { await ensureReady(); } catch (e) { stopAuto(); return; }
+    if (!S.queue.length) { stopAuto(); return; }
     let sent = 0;
     try {
       while (S.queue.length) {
@@ -762,7 +767,7 @@
         } catch (e) {
           break;   // 通信・サーバーエラー時は端末に残して次回に送る（二重送信を避ける）
         }
-        S.queue.shift(); sent++; S.syncDone.push(op.id);
+        removeOp(op); sent++; S.syncDone.push(op.id);
         if (op.d) op.d = null;
         try { await kdel('q:' + op.id, []); persistedIds.delete(op.id); } catch (e) {}
         await backupDel(op.id);   // サーバー到着を確認できたので控えは消す
@@ -772,7 +777,7 @@
         await new Promise(w => setTimeout(w, 20));
       }
     } finally {
-      autoSending = false; badge();
+      autoSending = false; S.syncing = false; badge();
       if (sent) { try { msg('自動送信しました（' + sent + '件）。未送信 ' + S.queue.length + '件', 2500); } catch (e) {} }
       if (S.queue.length && navigator.onLine !== false) scheduleAutoSend(60000);   // 残りは1分後にまた試す
     }
@@ -780,14 +785,18 @@
 
   // ---------- 「ドライブに更新」 ----------
   async function sync(autoRetry) {   // autoRetry：接続切れで自動再開した回数（ボタンから押したときは未指定）
+    if (autoSending) {   // 自動送信中は終わるまで待ってから手動送信する（同時送信で未送信を消さない）
+      msg('自動送信中です。終わってから更新します…');
+      while (autoSending) await new Promise(w => setTimeout(w, 200));
+    }
     if (S.syncing) return;
-    if (typeof cur !== 'undefined' && cur) { msg('入力中は更新できません（登録か一時保存をしてから）', 2500); return; }
-    if (navigator.onLine === false) { msg('電波がありません。電波のある所で押してください', 2500); return; }
-    if (!TOKEN) { showLogin('ドライブに送るには、ログインしてください'); return; }
+    S.syncing = true; badge();   // 読み込みを待つ前に送信中にする（連打で二重に走らせない）
+    if (typeof cur !== 'undefined' && cur) { S.syncing = false; badge(); msg('入力中は更新できません（登録か一時保存をしてから）', 2500); return; }
+    if (navigator.onLine === false) { S.syncing = false; badge(); msg('電波がありません。電波のある所で押してください', 2500); return; }
+    if (!TOKEN) { S.syncing = false; badge(); showLogin('ドライブに送るには、ログインしてください'); return; }
     msg('未送信分を読み込んでいます…そのままお待ちください');
     try { await ensureReady(); }
-    catch (e) { msg(e.message, 8000); return; }   // 保存場所につながらないときは、やり方を出して止まる（未送信分は端末に残っている）
-    S.syncing = true; badge();
+    catch (e) { S.syncing = false; badge(); msg(e.message, 8000); return; }   // 保存場所につながらないときは、やり方を出して止まる（未送信分は端末に残っている）
     const total = S.queue.length;
     const localBefore = S.data;   // 取り込み直しで端末の変更が消えないよう、取り込み前の状態を覚えておく
     try { await kdel('queueBackup'); } catch (e) {}   // 旧版の複製を消して空きを作る（複製は容量圧迫の原因になるため作らない）
@@ -801,7 +810,7 @@
       while (S.queue.length) {
         const op = S.queue[0];
         if (op.fn === 'deletePoint' && op.holdUntil && Date.now() < op.holdUntil) {
-          S.queue.shift(); deferred.push(op); continue;   // 取り消せる間はサーバーへ送らない
+          removeOp(op); deferred.push(op); continue;   // 取り消せる間はサーバーへ送らない
         }
         msg('ドライブに送信中… ' + (done + failed.length + deferred.length + 1) + '／' + total + '（画面を閉じないでください）');
         // v20.69：上書きで済む登録・戻す操作だけ、通信エラー時に1回だけ間を置いて送り直す
@@ -847,7 +856,7 @@
               }
             }
           }
-          S.queue.shift(); done++; S.syncDone.push(op.id); netStreak = 0;
+          removeOp(op); done++; S.syncDone.push(op.id); netStreak = 0;
           if (op.d) op.d = null;   // 送れた分の写真をメモリから手放す
           try { await kdel('q:' + op.id, []); persistedIds.delete(op.id); } catch (e) {}
           await backupDel(op.id);
@@ -861,7 +870,7 @@
           const m = String(e.message || e);
           if (m.indexOf('LOGIN_REQUIRED') >= 0) throw e;   // ログイン切れは全体を止める
           if (idbLost(e)) throw e;   // 端末の保存場所との接続切れは、スキップ扱いにせず全体でつなぎ直して続きから送る
-          S.queue.shift();
+          removeOp(op);
           failed.push(op);
           failedWhy.push((op.tmp || (op.d && op.d.mslink) || op.ms || '不明') + '：' + (/[ぁ-んァ-ヶ一-龠]/.test(m) ? m : '通信またはサーバーでエラー'));
           if (e.net || e.timeout) netStreak++; else netStreak = 0;
