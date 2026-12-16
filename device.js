@@ -107,6 +107,16 @@
     });
   }
   async function kdel(k, waits) { return idbRetry(() => kdelRaw(k), waits); }
+  // v20.70：保存場所にある記録の名前一覧（一覧に載っていない未送信の救出用）
+  async function kkeysRaw() {
+    const d = await db();
+    return new Promise((ok, ng) => {
+      const t = d.transaction(ST); const q = t.objectStore(ST).getAllKeys();
+      q.onsuccess = () => ok(q.result || []); q.onerror = () => ng(q.error);
+      t.onabort = () => ng(t.error || new Error('transaction aborted'));
+    });
+  }
+  async function kkeys() { return idbRetry(() => kkeysRaw()); }
   try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) {}
 
   // data: サーバーの getMapData と同じ形（端末での入力を反映済み）
@@ -165,11 +175,47 @@
           // 旧形式（未送信全体が1つの記録）：1件ずつの保存へ移し替える。
           // 全部書き終えて一覧を保存してから旧記録を消すので、途中で止まっても旧記録から読み直せる
           const legacy = (await kget('queue')) || [];
+          // v20.70：同じ番号が重なっていると1件ずつの保存で上書きされて消えるため、
+          // 重なった分には新しい番号を付け直して全部残す
+          const seenIds = new Set();
+          let maxId = S.seq || 0;
+          legacy.forEach(o => { if (o && o.id != null && o.id > maxId) maxId = o.id; });
+          legacy.forEach(o => {
+            if (!o) return;
+            if (o.id == null || seenIds.has(o.id)) o.id = ++maxId;
+            seenIds.add(o.id);
+          });
+          S.seq = Math.max(S.seq || 0, maxId);
           S.queue = legacy;
           for (const op of legacy) { if (op && op.id != null) { await kset('q:' + op.id, op); persistedIds.add(op.id); } }
           await kset('queueIds', legacy.map(o => o.id));
-          try { await kdel('queue', []); } catch (e) {}
+          // v20.70：移し替えが全部そろっていることを確かめてから旧記録を消す
+          // （そろっていないときは旧記録を残し、次回読み込みで合流させる）
+          try {
+            const keys = new Set((await kkeys()).map(String));
+            if (legacy.every(o => keys.has('q:' + o.id))) await kdel('queue', []);
+          } catch (e) {}
         }
+        // v20.70：一覧（queueIds）に載っていない未送信の救出。
+        // 登録の保存が「1件の記録を書いた直後・一覧を更新する前」に止まると、
+        // 中身は端末に残っているのに画面に出ず「消えた」ように見えるため、
+        // 保存場所にある q: の記録を全部見て、一覧に無い分を未送信へ戻す。
+        // 送信済みの控え（syncDone）に載っている分は戻さない（下の絞り込みでも外れる）
+        try {
+          const haveIds = new Set(S.queue.map(o => o.id));
+          const doneIds = new Set((syncRec && syncRec.ids) || []);
+          const orphanKeys = (await kkeys()).map(String)
+            .filter(k => k.indexOf('q:') === 0 && !haveIds.has(Number(k.slice(2))) && !doneIds.has(Number(k.slice(2))));
+          for (const k of orphanKeys) {
+            const op = await kget(k);
+            if (op && op.id != null && !haveIds.has(op.id)) {
+              S.queue.push(op); persistedIds.add(op.id); haveIds.add(op.id);
+            }
+          }
+          if (orphanKeys.length) S.queue.sort((a, b) => a.id - b.id);
+        } catch (e) { /* 救出に失敗しても通常の読み込みは止めない。次回また試みる */ }
+        // 採番が未送信の最大番号より小さいと、次の登録で番号が重なって上書きされるため合わせる
+        S.queue.forEach(o => { if (o && o.id != null && o.id > (S.seq || 0)) S.seq = o.id; });
         loaded.queue = true;
       }
       if (syncRec && syncRec.ids && syncRec.ids.length) {
@@ -208,8 +254,11 @@
     await kset('tmap', S.tmap, W); await kset('seq', S.seq, W); await kset('me', S.me || '', W);
     if (S.data) await kset('data', S.data, W);   // 読めなかった地図データは上書きしない（端末の控えを消さないため）
     await kset('lastDelete', S.lastDelete || null, W);
-    S.syncDone = [];
-    try { await kdel('syncDone', W); } catch (e) {}
+    // v20.70：送信済みの控え（syncDone）は消さずに残す。一覧に載っていない未送信を
+    // 救出するとき、送信済みの分まで戻して二重送信しないための目印になる
+    // （番号だけの小さな記録。増えすぎたら古い分から落とす）
+    if (S.syncDone.length > 2000) S.syncDone = S.syncDone.slice(-1000);
+    try { await kset('syncDone', { at: new Date().toISOString(), ids: S.syncDone, tmap: S.tmap, seq: S.seq }, W); } catch (e) {}
     try { await kdel('queueBackup', W); } catch (e) {}
     badge();
   }
@@ -817,7 +866,7 @@
   // ---------- 画面に「端末版」の操作ボタンを追加 ----------
   function badge() {
     const b = document.getElementById('dvBox'); if (!b) return;
-    const n = S.queue.length;
+    const n = S.queue.length + missingIds.length;   // v20.70：中身が読めなかった分も未送信として数える（消えたように見せない）
     document.getElementById('dvCount').textContent = S.syncing ? '送信中…' : (n ? '未送信 ' + n + '件' : '未送信なし');
     document.getElementById('dvCount').style.color = n ? '#b45309' : '#2e7d32';
     document.getElementById('dvNet').textContent = navigator.onLine === false ? '圏外' : '電波あり';
