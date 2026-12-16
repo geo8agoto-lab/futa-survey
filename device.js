@@ -115,6 +115,12 @@
   const S = { data: null, queue: [], seq: 0, tmap: {}, me: '', ready: null, syncing: false, lastDelete: null, syncDone: [] };
   const UNDO_HOLD_MS = 35000;   // 新規削除の取り消し可能時間（この間はサーバーへの削除送信を保留する）
   let readyOk = false;   // 端末の保存データを正しく読めたか（読めなかったときは上書き保存をしない）
+  // v20.69：未送信分は1件ごとに分けて保存する（q:<id> ＋ 小さな一覧 queueIds）。
+  // 以前は写真入りの未送信全体を1つの大きな記録（queue）で毎回読み書きしていたため、
+  // 60件以上たまると数十MBの読み書きで保存場所の接続が切れたり固まったりして送信できなくなっていた。
+  // DB名・ストア名・バージョンは不変。旧い queue 形式は読み込み時に1件ずつへ移し替える（中身はそのまま）。
+  const persistedIds = new Set();   // 端末に q:<id> として保存済みの未送信ID
+  let missingIds = [];              // 一覧にあるが中身が読めなかったID（一覧からは消さない）
   let readyP = null;
   const loaded = {};   // 端末から読み済みの項目（再試行で大きなデータを読み直さないため）
   // 端末の保存データを読み込む。一度失敗しても覚えたままにせず、ログインや保存のたびに読み直せるようにする
@@ -136,7 +142,36 @@
       let syncRec = null;
       if (!loaded.syncDone) { syncRec = await kget('syncDone'); loaded.syncDone = true; }
       // 読めた分は覚えておき、途中で接続が切れても大きな未送信分を読み直さない
-      if (!loaded.queue) { S.queue = (await kget('queue')) || []; loaded.queue = true; }
+      if (!loaded.queue) {
+        const ids = await kget('queueIds');
+        if (Array.isArray(ids)) {
+          // 1件ずつ読む（大きな記録を一度に読み込まない）。途中で画面が固まらないよう少しずつ譲る
+          const ops = []; missingIds = [];
+          for (let i = 0; i < ids.length; i++) {
+            const op = await kget('q:' + ids[i]);
+            if (op && op.id != null) { ops.push(op); persistedIds.add(op.id); }
+            else missingIds.push(ids[i]);
+            if (i % 10 === 9) await new Promise(w => setTimeout(w, 0));
+          }
+          S.queue = ops;
+          // 旧形式の控えが残っていて、一覧に無い分があれば取りこぼさないよう合流させる
+          const legacy = await kget('queue');
+          if (Array.isArray(legacy) && legacy.length) {
+            const have = new Set(ops.map(o => o.id));
+            legacy.forEach(o => { if (o && o.id != null && !have.has(o.id)) S.queue.push(o); });
+            S.queue.sort((a, b) => a.id - b.id);
+          }
+        } else {
+          // 旧形式（未送信全体が1つの記録）：1件ずつの保存へ移し替える。
+          // 全部書き終えて一覧を保存してから旧記録を消すので、途中で止まっても旧記録から読み直せる
+          const legacy = (await kget('queue')) || [];
+          S.queue = legacy;
+          for (const op of legacy) { if (op && op.id != null) { await kset('q:' + op.id, op); persistedIds.add(op.id); } }
+          await kset('queueIds', legacy.map(o => o.id));
+          try { await kdel('queue', []); } catch (e) {}
+        }
+        loaded.queue = true;
+      }
       if (syncRec && syncRec.ids && syncRec.ids.length) {
         // 前回の送信で送れた分は、未送信分の中に残っていても二度送らない
         const doneSet = new Set(syncRec.ids);
@@ -160,7 +195,17 @@
     await ensureReady();   // まだ読めていなければ、ここで読み直してから保存する（未送信分を上書きで消さないため）
     // 未送信分（queue）と採番の対応（tmap）を先に保存する。送信の途中で止まっても、
     // 送れた分が二重に送られないよう「どこまで送れたか」を先に端末へ残すため
-    await kset('queue', S.queue, W); await kset('tmap', S.tmap, W); await kset('seq', S.seq, W); await kset('me', S.me || '', W);
+    // v20.69：未送信分は新しく増えた1件だけを書き、一覧（小さい）を更新する。全体は書き直さない
+    for (const op of S.queue) {
+      if (op && op.id != null && !persistedIds.has(op.id)) { await kset('q:' + op.id, op, W); persistedIds.add(op.id); }
+    }
+    await kset('queueIds', S.queue.map(o => o.id).concat(missingIds), W);
+    const alive = new Set(S.queue.map(o => o.id));
+    for (const id of Array.from(persistedIds)) {
+      if (!alive.has(id)) { try { await kdel('q:' + id, W); } catch (e) {} persistedIds.delete(id); }
+    }
+    try { await kdel('queue', W); } catch (e) {}   // 旧形式の大きな記録は残さない（中身は1件ずつへ移し替え済み）
+    await kset('tmap', S.tmap, W); await kset('seq', S.seq, W); await kset('me', S.me || '', W);
     if (S.data) await kset('data', S.data, W);   // 読めなかった地図データは上書きしない（端末の控えを消さないため）
     await kset('lastDelete', S.lastDelete || null, W);
     S.syncDone = [];
@@ -194,7 +239,7 @@
         body: JSON.stringify({ fn: fn, args: args || [] }), redirect: 'follow', signal: ac ? ac.signal : undefined });
       txt = await res.text();
     } catch (e) {
-      if (e.name === 'AbortError') throw new Error('通信がタイムアウトしました（電波の良い所でもう一度）');
+      if (e.name === 'AbortError') { const x = new Error('通信がタイムアウトしました（電波の良い所でもう一度）'); x.net = true; x.timeout = true; throw x; }
       throw netErr(e);
     } finally { clearTimeout(tm); }
     let j;
@@ -244,7 +289,13 @@
     checkUrl();
     if (mode() !== 'alt') {
       try { return await apiCors(fn, args); }
-      catch (e) { if (!e.net) throw e; S.lastErr = e.detail || e.message; }
+      catch (e) {
+        if (!e.net) throw e;
+        // v20.69：タイムアウトはサーバー側で処理済みの可能性があるため、別方式で送り直さない
+        // （二重登録とサーバー負荷を避け、未送信に残して次回に送る）
+        if (e.timeout) throw e;
+        S.lastErr = e.detail || e.message;
+      }
     }
     const r = await apiAlt(fn, args);      // 切り替え方式で成功したら、次からはこちらを使う
     setMode('alt');
@@ -542,6 +593,8 @@
     const deferred = [];   // 取り消し可能時間内の新規削除（今回は送らず、次回の更新で送る）
     const failed = [];        // エラーでスキップした分（端末に残して次回また送る）
     const failedWhy = [];
+    let netStreak = 0;        // v20.69：通信エラーの連続回数。続くときは早めに止めて残りを端末に残す
+    let stoppedNet = false;   // （全件を順に試して何十分も固まったように見えるのを防ぐ）
     try {
       while (S.queue.length) {
         const op = S.queue[0];
@@ -549,6 +602,10 @@
           S.queue.shift(); deferred.push(op); continue;   // 取り消せる間はサーバーへ送らない
         }
         msg('ドライブに送信中… ' + (done + failed.length + deferred.length + 1) + '／' + total + '（画面を閉じないでください）');
+        // v20.69：上書きで済む登録・戻す操作だけ、通信エラー時に1回だけ間を置いて送り直す
+        // （新規登録・削除は二重登録を避けるため送り直さず、未送信に残す）
+        const retryable = op.fn === 'resetSurvey' || (op.fn === 'saveSurvey' && !op.tmp && !(op.d && op.d.isNew));
+        for (let attempt = 0; ; attempt++) {
         try {
           if (op.fn === 'saveSurvey') {
             const d = Object.assign({}, op.d, { token: TOKEN });
@@ -588,18 +645,31 @@
               }
             }
           }
-          S.queue.shift(); done++; S.syncDone.push(op.id);
+          S.queue.shift(); done++; S.syncDone.push(op.id); netStreak = 0;
+          if (op.d) op.d = null;   // 送れた分の写真をメモリから手放す
+          try { await kdel('q:' + op.id, []); persistedIds.delete(op.id); } catch (e) {}
+          break;
         } catch (e) {
+          if (retryable && attempt === 0 && (e.net || e.timeout) && !idbLost(e)
+              && String(e.message || e).indexOf('LOGIN_REQUIRED') < 0) {
+            await new Promise(w => setTimeout(w, 2000));
+            continue;
+          }
           const m = String(e.message || e);
           if (m.indexOf('LOGIN_REQUIRED') >= 0) throw e;   // ログイン切れは全体を止める
           if (idbLost(e)) throw e;   // 端末の保存場所との接続切れは、スキップ扱いにせず全体でつなぎ直して続きから送る
           S.queue.shift();
           failed.push(op);
           failedWhy.push((op.tmp || (op.d && op.d.mslink) || op.ms || '不明') + '：' + (/[ぁ-んァ-ヶ一-龠]/.test(m) ? m : '通信またはサーバーでエラー'));
+          if (e.net || e.timeout) netStreak++; else netStreak = 0;
+          break;
+        }
         }
         // 1件ごとに全体を保存し直すと接続が切れるため、小さな進捗だけ保存する。失敗しても送信は続ける
         await saveProgress();
         badge();
+        await new Promise(w => setTimeout(w, 20));   // 画面表示とメモリ回収に少し譲る（件数が多くても固まらない）
+        if (netStreak >= 3 && S.queue.length) { stoppedNet = true; break; }   // 通信が続けて失敗したら止めて、残りは次回に送る
       }
       // スキップした分は端末に残す（キューの先頭に戻す。次回の更新でまた送る）
       if (deferred.length) S.queue = deferred.concat(S.queue);
@@ -609,7 +679,7 @@
         // スキップ分があるときは取り込み直しをしない（端末の表示が消えないように）
         S.syncing = false; badge();
         load();
-        msg('ドライブに更新しました（' + done + '件）。' + failed.length + '件はエラーでスキップしました（' + failedWhy.join('／') + '）。スキップした分は端末に残っています', 8000);
+        msg('ドライブに更新しました（' + done + '件）。' + failed.length + '件はエラーでスキップしました（' + failedWhy.join('／') + '）。' + (stoppedNet ? '通信が続けて失敗したため途中で止めました（未送信は合計' + S.queue.length + '件）。' : '') + '残りは端末に残っています。電波の良い所でもう一度「ドライブに更新」を押すと続きから送ります', 8000);
         return;
       }
       msg('最新の状況をドライブから取り込み中…');
