@@ -425,8 +425,10 @@
     <div id="cdSub" style="font-size:13px;color:#666"></div>
     <div id="cdHold" style="display:none;background:#e0f7fa;border:1.5px solid #00acc1;border-radius:8px;padding:8px 10px;margin:8px 0;font-size:13px"></div>
     <img class="chkimg" id="cdFuta" style="display:none" onclick="zoomImg(this.src)"><div class="chkcap">蓋アップ（タップで拡大）</div>
+    <button type="button" class="rotbtn" id="cdRotFuta" style="display:none" onclick="rotateChk('futa')">↻ 蓋アップを90°回す</button>
     <div id="cdRefs" style="display:none;margin:10px 0"></div>
     <img class="chkimg" id="cdFukei" style="display:none;width:50%" onclick="zoomImg(this.src)"><div class="chkcap">全景（タップで拡大）</div>
+    <button type="button" class="rotbtn" id="cdRotFukei" style="display:none" onclick="rotateChk('fukei')">↻ 全景を90°回す</button>
     <div id="cdNoPhoto" style="color:#888;font-size:14px;display:none">写真はありません</div>
     <div id="cdForm"></div>
     <label class="t">メモ</label>
@@ -603,7 +605,8 @@
 <script src="config.js"></script>
 <script src="device.js?v=20261216e"></script>
 <script>
-const VERSION = '端末版 v20.73';
+const VERSION = '端末版 v20.74';
+// v20.74：「パソコンで画像の回転ボタンがない」（後藤さん連絡）の修正。社内チェック画面の蓋アップ・全景にも「↻ 90°回す」ボタンを付け、回した向きは登録・最終一時保存で保存される。他の機能・保存形式は不変。
 // v20.73：取り込み失敗時にログイン期限切れ（12時間）を電波のせいにせずログイン画面を出し、通信失敗は1回だけ取り込み直す。読み取りの切り替え方式が使えない端末ではふつうの方式に戻す。他の機能・保存形式は不変。
 // v20.72：自動送信と手動送信が重なって未送信を消さないよう送信を1つに限定（他の機能・保存形式は不変）。
 // v20.71：データ消失対策（後藤さん指示「これからの対策を打ってください」「バックアップは？」）。
@@ -1878,6 +1881,26 @@ function rotateShot(key) {
   img.onerror = () => msg('画像を回せませんでした', 1800);
   img.src = 'data:image/jpeg;base64,' + b64;
 }
+// v20.74：社内チェック画面（パソコン）の保存済み画像も90度回せるようにする。
+// 回した画像は「この内容で登録する」／最終一時保存のときに保存される
+function rotateChk(key) {
+  const el = $(key === 'fukei' ? 'cdFukei' : 'cdFuta');
+  if (!el || !el.src || el.style.display === 'none') { msg('回す画像がありません', 1800); return; }
+  const img = new Image();
+  img.onload = () => {
+    const c = document.createElement('canvas');
+    c.width = img.naturalHeight; c.height = img.naturalWidth;
+    const ctx = c.getContext('2d');
+    ctx.translate(c.width, 0); ctx.rotate(Math.PI / 2);
+    ctx.drawImage(img, 0, 0);
+    const b64 = c.toDataURL('image/jpeg', PHOTO_Q).split(',')[1];
+    chkRot[key] = b64;
+    el.src = 'data:image/jpeg;base64,' + b64;
+    msg((key === 'fukei' ? '全景' : '蓋アップ') + 'を90°回しました。登録するとこの向きで保存されます', 2500);
+  };
+  img.onerror = () => msg('画像を回せませんでした', 1800);
+  img.src = el.src;
+}
 async function pick(input, key) {
   if (!input.files || !input.files[0]) return;
   msg('写真を準備中…');
@@ -1987,6 +2010,7 @@ function histLine(text) {
 }
 const CHK_DONE = ['完全完了（社内チェック済）', '不明あり（社内チェック済）'];
 let chkList = [], chkIdx = -1, chkPt = null;
+let chkRot = { futa: null, fukei: null };   // v20.74：チェック画面で回した画像（登録・最終一時保存で保存）
 let chkMode = 'norm';
 let patMap = {};
 function chkTargets() {
@@ -2086,14 +2110,16 @@ function chkOpen(i) {
   else $('cdHold').style.display = 'none';
   const h = chkHist(p);
   $('cdHist').innerHTML = h.length ? h.map(x => esc(dispStatus(x))).join('<br>') : '（まだありません）';
-  ['cdFuta', 'cdFukei'].forEach(id => { $(id).style.display = 'none'; $(id).src = ''; });
+  chkRot = { futa: null, fukei: null };
+  ['cdFuta', 'cdFukei', 'cdRotFuta', 'cdRotFukei'].forEach(id => { $(id).style.display = 'none'; });
+  ['cdFuta', 'cdFukei'].forEach(id => { $(id).src = ''; });
   $('cdNoPhoto').style.display = 'none';
   const ids = p[12] || {};
   if (ids.fukei || ids.futa) {
     google.script.run.withSuccessHandler(ph => {
       if (chkPt !== p) return;
-      if (ph.futa) { $('cdFuta').src = 'data:image/jpeg;base64,' + ph.futa; $('cdFuta').style.display = 'block'; }
-      if (ph.fukei) { $('cdFukei').src = 'data:image/jpeg;base64,' + ph.fukei; $('cdFukei').style.display = 'block'; }
+      if (ph.futa) { $('cdFuta').src = 'data:image/jpeg;base64,' + ph.futa; $('cdFuta').style.display = 'block'; $('cdRotFuta').style.display = 'block'; }
+      if (ph.fukei) { $('cdFukei').src = 'data:image/jpeg;base64,' + ph.fukei; $('cdFukei').style.display = 'block'; $('cdRotFukei').style.display = 'block'; }
       if (!ph.futa && !ph.fukei) $('cdNoPhoto').style.display = 'block';
     }).withFailureHandler(() => { if (chkPt === p) $('cdNoPhoto').style.display = 'block'; }).getPhotos(ids, TOKEN);
   } else $('cdNoPhoto').style.display = 'block';
@@ -3111,7 +3137,7 @@ function chkHoldSave() {
       if (needLogin(e)) { showLogin('ログインの期限が切れました。ログイン後に続けてください'); return; }
       msg('最終一時保存できませんでした：' + e.message, 3500);
     })
-    .saveSurvey({ token: TOKEN, temp: true, mslink: p[0] === 'NEW' ? '' : p[0], isNew: p[0] === 'NEW', draft: dr, chosain: dr.chosain, fukei: null, futa: null });
+    .saveSurvey({ token: TOKEN, temp: true, mslink: p[0] === 'NEW' ? '' : p[0], isNew: p[0] === 'NEW', draft: dr, chosain: dr.chosain, fukei: chkRot.fukei, futa: chkRot.futa });
 }
 
 function chkMark(label) {
@@ -3152,7 +3178,8 @@ function chkDoSave() {
   $('ccSave').disabled = true;
   const status = label + '（社内チェック済）';
   const hist = chkHist(p);
-  const biko = '社内チェック：' + label + (pd.chg.length ? '／修正：' + pd.chg.map(x => x.name + 'を' + x.from + 'から' + x.to + 'に変更').join('。') : '／修正なし');
+  const rotNote = (chkRot.futa || chkRot.fukei) ? '／画像回転：' + [chkRot.futa ? '蓋アップ' : '', chkRot.fukei ? '全景' : ''].filter(Boolean).join('・') : '';
+  const biko = '社内チェック：' + label + (pd.chg.length ? '／修正：' + pd.chg.map(x => x.name + 'を' + x.from + 'から' + x.to + 'に変更').join('。') : '／修正なし') + rotNote;
   hist.push(histLine(biko));
   v._hist = hist.slice(-30);
   const dr = p[11];
@@ -3161,7 +3188,7 @@ function chkDoSave() {
     mslink: p[0] === 'NEW' ? '' : p[0], isNew: p[0] === 'NEW', newLat: p[2], newLon: p[3],
     status: status, biko: biko, memo: $('cdMemo').value.trim(),
     chosain: (dr && dr.chosain) || (p[13] || {})._worker || '',
-    fukei: null, futa: null, sv: v, shusei: '社内チェック', shuseiNaiyo: label + (pd.chg.length ? '（修正あり）' : ''), missing: '',
+    fukei: chkRot.fukei, futa: chkRot.futa, sv: v, shusei: '社内チェック', shuseiNaiyo: label + (pd.chg.length ? '（修正あり）' : ''), missing: '',
   };
   google.script.run
     .withSuccessHandler(r => {
