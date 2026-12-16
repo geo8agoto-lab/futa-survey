@@ -431,9 +431,17 @@
         S.lastErr = e.detail || e.message;
       }
     }
-    const r = await apiAlt(fn, args);      // 切り替え方式で成功したら、次からはこちらを使う
-    setMode('alt');
-    return r;
+    try {
+      const r = await apiAlt(fn, args);      // 切り替え方式で成功したら、次からはこちらを使う
+      setMode('alt');
+      return r;
+    } catch (e) {
+      // v20.73：切り替え方式が使えなくなった端末で取り込みが止まり続けないよう、
+      // 読み取りだけはふつうの方式でもう一度試す（送信系は二重登録を避けるため試し直さない）
+      if (!GET_FNS[fn] || !e.net || String(e.message || e).indexOf('LOGIN_REQUIRED') >= 0) throw e;
+      setMode('');
+      return apiCors(fn, args);
+    }
   }
 
   // ---------- 接続テスト（結果を画面に出す） ----------
@@ -898,9 +906,26 @@
       let r;
       try { r = await api('getMapData', [TOKEN]); }
       catch (e) {
-        S.syncing = false; badge();
-        msg(done ? 'ドライブに更新しました（' + done + '件）。最新の状況の取り込みだけ失敗しました。開き直すと最新になります' : '最新の状況を取り込めませんでした。電波を確認してもう一度押してください', 8000);
-        return;
+        // v20.73：ログイン期限切れ（12時間）を「電波」のせいにせず、ログイン画面を出す
+        if (String(e.message || e).indexOf('LOGIN_REQUIRED') >= 0) {
+          S.syncing = false; badge();
+          TOKEN = ''; try { localStorage.removeItem('futaToken'); } catch (x) {}
+          msg('', 1);
+          showLogin('ログインの期限が切れました。ログイン後にもう一度「ドライブに更新」を押してください');
+          return;
+        }
+        // 通信の失敗は少し待ってもう一度だけ取り込む
+        if (e.net && !e.timeout) {
+          await new Promise(w => setTimeout(w, 2000));
+          try { r = await api('getMapData', [TOKEN]); } catch (e2) { e = e2; }
+        }
+        if (!r) {
+          S.syncing = false; badge();
+          const why = String(e.message || e);
+          msg((done ? 'ドライブに更新しました（' + done + '件）。最新の状況の取り込みだけ失敗しました。' : '最新の状況を取り込めませんでした。')
+            + (/[ぁ-んァ-ヶ一-龠]/.test(why) ? why : '電波を確認してもう一度押してください'), 8000);
+          return;
+        }
       }
       const fresh = JSON.parse(r);
       fresh.pts.forEach(p => { p[0] = String(p[0]); });
