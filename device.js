@@ -479,6 +479,25 @@
   }
 
   const ptOf = ms => (S.data && S.data.pts || []).find(p => String(p[0]) === String(ms));
+  // v20.75：送信が終わった写真は、端末内の仮の目印（L:<未送信番号>:futa）を
+  // サーバー（ドライブ）の写真IDに差し替える。これをしないと、自動送信で
+  // 未送信が消えたあと、回転・撮り直しした写真だけ開き直しても表示されず
+  // 「一時保存するとアップ画像がなくなる」ように見えた（写真自体はサーバーにある）。
+  // あとから撮り直した分（番号が大きい未送信）が残っているときは、そちらを優先する。
+  function applySentIds(op, r) {
+    if (!op || !r || !r.ids) return;
+    const ms = r.mslink || (op.d && op.d.mslink) || op.tmp;
+    const p = ptOf(ms) || (op.tmp ? ptOf(op.tmp) : null);
+    if (!p) return;
+    if (!p[12]) p[12] = {};
+    ['fukei', 'futa'].forEach(k => {
+      if (!r.ids[k]) return;
+      const m = String(p[12][k] || '').match(/^L:(\d+):/);
+      if (m && Number(m[1]) > op.id) return;
+      p[12][k] = r.ids[k];
+    });
+    saveDataLater();
+  }
   const nowIso = () => new Date().toISOString();
   const copy = o => JSON.parse(JSON.stringify(o));
 
@@ -649,13 +668,30 @@
     // 写真：端末で撮ったもの（L:…）は端末から、ドライブのものは電波があれば取り寄せる
     async getPhotos(ids, token) {
       try { await ensureReady(); } catch (e) {}   // v20.60：読めなくてもドライブ側の写真は出す
-      const out = {}, remote = {};
+      const out = {}, remote = {}, stale = [];
       Object.keys(ids || {}).forEach(k => {
         const v = String(ids[k] || '');
         const m = v.match(/^L:(\d+):(\w+)$/);
-        if (m) { const op = S.queue.find(o => o.id === Number(m[1])); if (op && op.d && op.d[m[2]]) out[k] = op.d[m[2]]; }
+        if (m) {
+          const op = S.queue.find(o => o.id === Number(m[1]));
+          if (op && op.d && op.d[m[2]]) out[k] = op.d[m[2]];
+          else stale.push(k);   // 送信済みで未送信が消えた分（v20.75より前の回転・撮り直し）
+        }
         else if (v) remote[k] = v;
       });
+      if (stale.length && navigator.onLine !== false && token) {
+        // v20.75：仮の目印のまま残った写真は、サーバーの最新からドライブのIDを取り直して表示する
+        // （写真自体はサーバーにある。端末の目印も直して、次からはそのまま出るようにする）
+        try {
+          const fresh = JSON.parse(await api('getMapData', [token]));
+          stale.forEach(k => {
+            const lp = (S.data && S.data.pts || []).find(p => p[12] && String(p[12][k]) === String(ids[k]));
+            const fp = lp && (fresh.pts || []).find(p => String(p[0]) === String(lp[0]));
+            if (fp && fp[12] && fp[12][k]) { lp[12][k] = fp[12][k]; remote[k] = fp[12][k]; }
+          });
+          saveDataLater();
+        } catch (e) {}
+      }
       if (Object.keys(remote).length && navigator.onLine !== false) {
         try { Object.assign(out, await api('getPhotos', [remote, token])); } catch (e) {}
       }
@@ -762,6 +798,7 @@
             }
             const r = await api('saveSurvey', [d]);
             if (tmpKey) S.tmap[tmpKey] = String(r.mslink);
+            applySentIds(op, r);   // v20.75：回転・撮り直しした写真の目印をドライブのIDへ差し替える
           } else if (op.fn === 'resetSurvey') {
             const ms = S.tmap[op.ms] || op.ms;
             if (!/^仮/.test(ms)) await api('resetSurvey', [ms, TOKEN]);
@@ -842,6 +879,7 @@
             }
             const r = await api('saveSurvey', [d]);
             if (tmpKey) S.tmap[tmpKey] = String(r.mslink);
+            applySentIds(op, r);   // v20.75：回転・撮り直しした写真の目印をドライブのIDへ差し替える
           } else if (op.fn === 'resetSurvey') {
             const ms = S.tmap[op.ms] || op.ms;
             if (!/^仮/.test(ms)) await api('resetSurvey', [ms, TOKEN]);
