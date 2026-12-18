@@ -497,6 +497,83 @@
       p[12][k] = r.ids[k];
     });
     saveDataLater();
+    try {   // 自分が送った分は判定用キャッシュにも反映（古い状況で誤判定しない）
+      if (typeof guardCache !== 'undefined' && guardCache.map && ms && guardCache.map[String(ms)]) {
+        guardCache.map[String(ms)][4] = op.d && op.d.temp ? '一時保存' : ((op.d && op.d.status) || guardCache.map[String(ms)][4]);
+      }
+    } catch (e) {}
+  }
+  // v20.76：社内チェック済みを、現場の古い更新で戻さないための判定。
+  // チェック済みの地点に現場側の登録・一時保存が来たら止め、送信時にも
+  // サーバーの最新がチェック済みなら古い未送信は送らず保留する（未送信自体は消さない）。
+  const CHK_DONE_STATUSES = ['完全完了（社内チェック済）', '不明あり（社内チェック済）'];
+  const isChkDoneStatus = st => CHK_DONE_STATUSES.indexOf(String(st || '')) >= 0;
+  function saveWouldRevertChecked(d) {
+    if (!d) return false;
+    if (d.temp) {
+      const dr = d.draft || {};
+      if (dr.hold) return false;   // 最終一時保存（社内）はチェック側の操作
+      const st = String(dr.status || '');
+      return !(isChkDoneStatus(st) || st.indexOf('要再調査') === 0);
+    }
+    const st = String(d.status || '');
+    return !(isChkDoneStatus(st) || st.indexOf('要再調査') === 0);
+  }
+  function opMsOf(op) {
+    if (!op) return '';
+    let ms = op.fn === 'saveSurvey' ? String((op.d && op.d.mslink) || op.tmp || '') : String(op.ms || '');
+    if (S.tmap[ms]) ms = S.tmap[ms];
+    return ms;
+  }
+  function opWouldRevertChecked(op, freshStatus) {
+    if (!isChkDoneStatus(freshStatus) || !op) return false;
+    if (op.fn === 'deletePoint') return false;   // 新規削除は社内判断（確認・取消つき）
+    const d = op.d || {};
+    const st = op.fn === 'saveSurvey' ? String(d.temp ? ((d.draft || {}).status || '') : (d.status || '')) : '';
+    if (st.indexOf('要再調査') === 0) return false;   // 再調査の指示は意図した遷移
+    // チェック済みだと知ったうえでの操作（社内の再チェック修正・意図した未調査戻し）だけ通す
+    if (String(op.base || '') === String(freshStatus)
+        && (op.fn === 'resetSurvey' || isChkDoneStatus(st))) return false;
+    return true;
+  }
+  let guardCache = { at: 0, map: null };
+  // 送信前にサーバーの最新状況を見て、チェック済みを戻す未送信を保留する。
+  // 取得できないときは送信を止めない（未送信をためない従来動作を優先）。
+  async function guardCheckedBeforeSend(force) {
+    // 未調査からの初回登録は、社内チェックが先行し得ないため取得を省く（送信を重くしない）
+    const targets = S.queue.filter(o => o && o.fn !== 'deletePoint' && !/^仮/.test(opMsOf(o)) && opMsOf(o)
+      && !(o.base === '' || String(o.base || '').indexOf('要再調査') === 0));
+    if (!targets.length) return 0;
+    let map = guardCache.map;
+    if (force || !map || Date.now() - guardCache.at > 30000) {
+      try {
+        const fresh = JSON.parse(await api('getMapData', [TOKEN]));
+        map = {};
+        (fresh.pts || []).forEach(fp => { map[String(fp[0])] = fp; });
+        guardCache = { at: Date.now(), map: map };
+      } catch (e) { return 0; }
+    }
+    let held = 0;
+    for (const op of S.queue) {
+      const ms = opMsOf(op);
+      const fp = ms && map[ms];
+      if (!fp) continue;
+      if (opWouldRevertChecked(op, fp[4])) {
+        if (!op.heldChecked) {
+          op.heldChecked = 1; held++;
+          try { await kset('q:' + op.id, op, []); } catch (e) {}
+          await backupPut(op);
+        }
+        // 表示はチェック済みの最新に合わせる（保留した未送信の中身はキューに残る）
+        const lp = ptOf(ms);
+        if (lp) { lp[4] = fp[4]; lp[11] = fp[11] || null; lp[12] = fp[12] || lp[12]; lp[13] = fp[13] || lp[13]; lp[14] = 0; }
+      } else if (op.heldChecked && !isChkDoneStatus(fp[4])) {
+        delete op.heldChecked;   // 要再調査などに戻っていたら保留を解いて送る
+        try { await kset('q:' + op.id, op, []); } catch (e) {}
+      }
+    }
+    if (held) { saveDataLater(); badge(); }
+    return held;
   }
   const nowIso = () => new Date().toISOString();
   const copy = o => JSON.parse(JSON.stringify(o));
@@ -557,6 +634,10 @@
       } else {
         p = ptOf(ms);
         if (!p) throw new Error('リンクキー ' + ms + ' が端末のデータにありません');
+        op.base = p[4] || '';   // v20.76：操作前の状況（送信時のチェック済み判定用）
+        if (isChkDoneStatus(p[4]) && saveWouldRevertChecked(d)) {
+          throw new Error('この地点は社内チェック済みです。現場の登録・一時保存では戻せません（再調査が必要なときは、調査状況を「要再調査」にして登録してください）');
+        }
       }
       const ids = Object.assign({}, p[12] || {});
       ['fukei', 'futa'].forEach(k => { if (d[k]) ids[k] = 'L:' + id + ':' + k; });
@@ -581,7 +662,7 @@
     async resetSurvey(ms, token) {
       await ensureReady();
       const p = ptOf(ms);
-      const op = { id: ++S.seq, fn: 'resetSurvey', at: nowIso(), ms: String(ms) };
+      const op = { id: ++S.seq, fn: 'resetSurvey', at: nowIso(), ms: String(ms), base: (p && p[4]) || '' };
       S.queue.push(op);
       if (p) { p[4] = ''; p[11] = null; p[12] = {}; p[13] = {}; p[14] = 1; }
       await saveQueueDurable(op);
@@ -782,8 +863,10 @@
     if (!S.queue.length) { stopAuto(); return; }
     let sent = 0;
     try {
-      while (S.queue.length) {
-        const op = S.queue[0];
+      const heldN = await guardCheckedBeforeSend(false);
+      if (heldN) { try { msg('社内チェック済みの地点への古い更新 ' + heldN + '件は、チェック済みを戻さないよう保留しました（未送信に残っています）', 6000); } catch (e) {} }
+      while (S.queue.some(o => !o.heldChecked)) {
+        const op = S.queue.find(o => !o.heldChecked);
         if (op.fn === 'deletePoint' && op.holdUntil && Date.now() < op.holdUntil) break;   // 取り消し待ちは送らない
         try {
           if (op.fn === 'saveSurvey') {
@@ -824,7 +907,7 @@
     } finally {
       autoSending = false; S.syncing = false; badge();
       if (sent) { try { msg('自動送信しました（' + sent + '件）。未送信 ' + S.queue.length + '件', 2500); } catch (e) {} }
-      if (S.queue.length && navigator.onLine !== false) scheduleAutoSend(60000);   // 残りは1分後にまた試す
+      if (S.queue.some(o => !o.heldChecked) && navigator.onLine !== false) scheduleAutoSend(60000);   // 残りは1分後にまた試す（保留分は手動更新で再判定）
     }
   }
 
@@ -851,9 +934,11 @@
     const failedWhy = [];
     let netStreak = 0;        // v20.69：通信エラーの連続回数。続くときは早めに止めて残りを端末に残す
     let stoppedNet = false;   // （全件を順に試して何十分も固まったように見えるのを防ぐ）
+    let heldCheckedN = 0;
     try {
-      while (S.queue.length) {
-        const op = S.queue[0];
+      heldCheckedN = await guardCheckedBeforeSend(true);
+      while (S.queue.some(o => !o.heldChecked)) {
+        const op = S.queue.find(o => !o.heldChecked);
         if (op.fn === 'deletePoint' && op.holdUntil && Date.now() < op.holdUntil) {
           removeOp(op); deferred.push(op); continue;   // 取り消せる間はサーバーへ送らない
         }
@@ -927,7 +1012,7 @@
         await saveProgress();
         badge();
         await new Promise(w => setTimeout(w, 20));   // 画面表示とメモリ回収に少し譲る（件数が多くても固まらない）
-        if (netStreak >= 3 && S.queue.length) { stoppedNet = true; break; }   // 通信が続けて失敗したら止めて、残りは次回に送る
+        if (netStreak >= 3 && S.queue.some(o => !o.heldChecked)) { stoppedNet = true; break; }   // 通信が続けて失敗したら止めて、残りは次回に送る
       }
       // スキップした分は端末に残す（キューの先頭に戻す。次回の更新でまた送る）
       if (deferred.length) S.queue = deferred.concat(S.queue);
@@ -980,6 +1065,8 @@
           const ms = String(lp[0]);
           if (/^仮/.test(ms) && S.tmap[ms]) return;   // 採番済みの新規分はサーバー側にある
           const fp = fmap[ms];
+          // v20.76：サーバーが社内チェック済みなら、古い端末分で戻さない（チェック済みが正）
+          if (fp && isChkDoneStatus(fp[4]) && lp[4] !== fp[4]) return;
           // サーバーに届いているかの判定は、状態と「下書き・調査データがあるか」だけで見る（細かい表記の違いで送り直しを繰り返さない）
           const same = !!fp && String(fp[4] || '') === String(lp[4] || '') && (!lp[11] || !!fp[11]) && (!(lp[13] && Object.keys(lp[13]).length) || !!(fp[13] && Object.keys(fp[13]).length));
           if (same) return;
@@ -1000,7 +1087,8 @@
       try { await saveAll(true); } catch (e) { await saveProgress(); }   // 送信済み分は進捗に残っているので、保存失敗でも二重送信にならない
       S.syncing = false; badge();
       load();
-      setTimeout(() => msg((done ? 'ドライブに更新しました（' + done + '件）' : '最新の状況を取り込みました') + (deferred.length ? '。新規削除' + deferred.length + '件は取り消し待ちのため、次回の「ドライブに更新」で送ります' : '') + (kept ? '。端末に残っていた' + kept + '件は保持しました（未送信にあります。もう一度「ドライブに更新」を押すと送ります）' : ''), (kept || deferred.length) ? 7000 : 3000), 400);
+      const heldNow = S.queue.filter(o => o.heldChecked).length;
+      setTimeout(() => msg((done ? 'ドライブに更新しました（' + done + '件）' : '最新の状況を取り込みました') + (deferred.length ? '。新規削除' + deferred.length + '件は取り消し待ちのため、次回の「ドライブに更新」で送ります' : '') + (kept ? '。端末に残っていた' + kept + '件は保持しました（未送信にあります。もう一度「ドライブに更新」を押すと送ります）' : '') + (heldNow ? '。社内チェック済みを戻さないよう保留中の更新が' + heldNow + '件あります（未送信に残っています）' : ''), (kept || deferred.length || heldNow) ? 7000 : 3000), 400);
     } catch (e) {
       // ログイン切れなどで全体が止まったとき：スキップ分をキューに戻してから終わる
       if (deferred.length) S.queue = deferred.concat(S.queue);

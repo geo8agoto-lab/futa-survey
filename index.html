@@ -413,6 +413,10 @@
       <b id="chkTitle" style="font-size:18px">社内チェック</b><button class="lclose" onclick="closeChk()">×</button>
     </div>
     <div id="chkCount" style="font-size:13px;color:#666;margin-top:4px"></div>
+    <div id="chkSideBox" style="display:flex;gap:6px;margin-top:6px">
+      <button type="button" id="chkSideA" onclick="setChkSide('A')" style="flex:1;padding:9px;border-radius:8px;border:1.5px solid #0f766e;background:#0f766e;color:#fff;font-size:15px;font-weight:700">A担当：前から</button>
+      <button type="button" id="chkSideB" onclick="setChkSide('B')" style="flex:1;padding:9px;border-radius:8px;border:1.5px solid #0f766e;background:#fff;color:#0f766e;font-size:15px;font-weight:700">B担当：後ろから</button>
+    </div>
     <div style="display:flex;gap:6px;margin-top:6px">
       <input id="chkKey" type="number" inputmode="numeric" placeholder="リンクキーで検査" style="flex:1;padding:8px;border:1.5px solid #ccc;border-radius:8px;font-size:15px;min-width:0" onkeydown="if(event.key==='Enter')chkSearch()">
       <button type="button" class="nochg" style="font-weight:700" onclick="chkSearch()">検査する</button>
@@ -603,9 +607,14 @@
 </div>
 
 <script src="config.js"></script>
-<script src="device.js?v=20261217a"></script>
+<script src="device.js?v=20261218a"></script>
 <script>
-const VERSION = '端末版 v20.75';
+const VERSION = '端末版 v20.76';
+// v20.76：社内チェックをA担当（前から＝古い調査日から順）とB担当（後ろから＝逆順）に分け、
+// 2人が両端から進められるようにした（後藤さん指示）。担当は端末ごとに覚える。
+// 現場の更新でチェック済みが戻らないよう、チェック済みの地点への現場側の登録・一時保存は
+// 止め、送信時にもサーバーの最新がチェック済みなら古い未送信を送らず保留する（device.js ?v=20261218a）。
+// 前の状態・設定、DB名・ストア名・スキーマ、未送信データは不変。
 // v20.75：「社内チェックで一時保存するとアップ画像がなくなるものがある」（後藤さん連絡）の修正。回転・撮り直しした写真は、自動送信が終わると端末内の仮の目印のまま残り、開き直しても表示されなかった（写真自体はサーバーにある）。送信後にドライブの写真IDへ差し替え、仮の目印のまま残った分もサーバーから取り直して表示する（device.js ?v=20261217a）。他の機能・保存形式は不変。
 // v20.74：「パソコンで画像の回転ボタンがない」（後藤さん連絡）の修正。社内チェック画面の蓋アップ・全景にも「↻ 90°回す」ボタンを付け、回した向きは登録・最終一時保存で保存される。他の機能・保存形式は不変。
 // v20.73：取り込み失敗時にログイン期限切れ（12時間）を電波のせいにせずログイン画面を出し、通信失敗は1回だけ取り込み直す。読み取りの切り替え方式が使えない端末ではふつうの方式に戻す。他の機能・保存形式は不変。
@@ -2013,6 +2022,39 @@ const CHK_DONE = ['完全完了（社内チェック済）', '不明あり（社
 let chkList = [], chkIdx = -1, chkPt = null;
 let chkRot = { futa: null, fukei: null };   // v20.74：チェック画面で回した画像（登録・最終一時保存で保存）
 let chkMode = 'norm';
+let chkSide = 'A';   // v20.76：A担当＝前から／B担当＝後ろから（端末ごとに覚える）
+try { chkSide = localStorage.getItem('futaChkSide') === 'B' ? 'B' : 'A'; } catch (e) {}
+function setChkSide(side) {
+  chkSide = side === 'B' ? 'B' : 'A';
+  try { localStorage.setItem('futaChkSide', chkSide); } catch (e) {}
+  if (chkMode !== 'norm') return;
+  chkList = chkTargets(); chkIdx = -1; chkPt = null;
+  renderChkList();
+}
+function chkSideLabel() { return chkSide === 'B' ? 'B担当（後ろから）' : 'A担当（前から）'; }
+function paintChkSide() {
+  const a = $('chkSideA'), b = $('chkSideB'), box = $('chkSideBox');
+  if (!a || !b || !box) return;
+  box.style.display = chkMode === 'norm' ? 'flex' : 'none';
+  const on = 'flex:1;padding:9px;border-radius:8px;border:1.5px solid #0f766e;background:#0f766e;color:#fff;font-size:15px;font-weight:700';
+  const off = 'flex:1;padding:9px;border-radius:8px;border:1.5px solid #0f766e;background:#fff;color:#0f766e;font-size:15px;font-weight:700';
+  a.style.cssText = chkSide === 'A' ? on : off;
+  b.style.cssText = chkSide === 'B' ? on : off;
+}
+// v20.76：保存後に進む先（いまの次の地点）を、並びが変わっても見失わないよう先に覚える
+function chkNextMs() {
+  const nx = chkList[chkIdx + 1];
+  return nx ? String(nx[0]) : null;
+}
+function chkOpenNext(nextMs) {
+  chkList = chkTargets();
+  if (nextMs) {
+    const ix = chkList.findIndex(q => String(q[0]) === nextMs);
+    if (ix >= 0) { chkOpen(ix); return; }
+  }
+  if (chkList.length) chkOpen(Math.min(Math.max(chkIdx, 0), chkList.length - 1));
+  else renderChkList();
+}
 let patMap = {};
 function chkTargets() {
   if (chkMode === 'pat') {
@@ -2038,14 +2080,17 @@ function chkTargets() {
   const dkey = p => { const d = String(((p[13] || {})._date) || '').replace(/\D/g, ''); return d ? (d + '000000000000').slice(0, 12) : '999999999999'; };
   reg.sort((a, b) => dkey(a).localeCompare(dkey(b)) || String(a[1] || '').localeCompare(String(b[1] || '')));
   dr.sort((a, b) => String(a[1] || '').localeCompare(String(b[1] || '')));
-  return reg.concat(dr);
+  const all = reg.concat(dr);
+  // v20.76：B担当は後ろから（逆順）。A・Bが両端から進み、チェック済みは一覧から消えるので重ならない
+  return chkSide === 'B' ? all.reverse() : all;
 }
 function openChk() { chkMode = 'norm'; openChkCommon(); }
 function openChkF() { chkMode = 'final'; openChkCommon(); }
 function openChkP() { chkMode = 'pat'; openChkCommon(); }
 function openChkCommon() {
   if (!DATA || !DATA.pts) return;
-  $('chkTitle').textContent = chkMode === 'final' ? '最終チェック（管理者）' : (chkMode === 'pat' ? 'パターン確認' : '社内チェック');
+  $('chkTitle').textContent = chkMode === 'final' ? '最終チェック（管理者）' : (chkMode === 'pat' ? 'パターン確認' : '社内チェック ' + chkSideLabel());
+  paintChkSide();
   chkList = chkTargets(); chkIdx = -1; chkPt = null;
   renderChkList();
   $('chk').classList.add('open');
@@ -2053,6 +2098,7 @@ function openChkCommon() {
 function closeChk() {
   closeCmp(); $('chk').classList.remove('open'); chkPt = null; chkShowRing(null); }
 function renderChkList() {
+  paintChkSide();
   chkPt = null; chkShowRing(null);
   $('chkDetail').style.display = 'none'; $('chkBtns').style.display = 'none';
   $('chkConfirm').style.display = 'none'; $('ccBtns').style.display = 'none';
@@ -2062,7 +2108,7 @@ function renderChkList() {
     ? (chkList.length ? '過去の実績と違うタイプ ' + chkList.length + ' 件（タップで写真を見て確認できます）' : '実績と違うタイプはありません')
     : chkMode === 'final'
     ? (chkList.length ? '最終一時保存 ' + chkList.length + ' 件（管理者の最終チェック）' : '最終一時保存はありません')
-    : (chkList.length ? '残り ' + chkList.length + ' 件（登録 ' + nReg + ' 件・一時保存 ' + (chkList.length - nReg) + ' 件）　古い調査日から順に並んでいます' : 'チェック待ちはありません');
+    : (chkList.length ? chkSideLabel() + '　残り ' + chkList.length + ' 件（登録 ' + nReg + ' 件・一時保存 ' + (chkList.length - nReg) + ' 件）　' + (chkSide === 'B' ? '後ろ（新しい方）から逆順に並んでいます' : '前（古い調査日）から順に並んでいます') : 'チェック待ちはありません');
   $('chkItems').innerHTML = chkList.map((p, i) => {
     const sv = p[13] || {}, hasPh = p[12] && (p[12].fukei || p[12].futa);
     return '<div class="li" onclick="chkOpen(' + i + ')">' +
@@ -2102,7 +2148,7 @@ function chkOpen(i) {
   $('cdOk').disabled = $('cdNg').disabled = false;
   $('cdBan').textContent = p[1] || '（人孔番号なし）';
   const sv = p[13] || {};
-  $('cdSub').textContent = 'リンクキー ' + p[0] + '　現在：' + dispStatus(p[4] || '未調査') + (sv._date ? '　調査日 ' + sv._date : '') + (sv._worker ? '　調査者 ' + sv._worker : '');
+  $('cdSub').textContent = (chkMode === 'norm' ? chkSideLabel() + '　' + (i + 1) + '／' + chkList.length + '件目　' : '') + 'リンクキー ' + p[0] + '　現在：' + dispStatus(p[4] || '未調査') + (sv._date ? '　調査日 ' + sv._date : '') + (sv._worker ? '　調査者 ' + sv._worker : '');
   buildChkForm(p);
   $('cdMemo').value = (p[11] && p[11].memo) || '';
   chkShowRing(p);
@@ -3049,14 +3095,14 @@ function dlExcel() {
 let chkDeleting = false;
 function chkDelete() {
   if (chkDeleting) return;
-  const p = DATA.pts.find(q => String(q[0]) === String(chkCur));
+  const p = chkPt;
   if (!p || p[5] !== '新規') { msg('削除できるのは新規登録だけです', 2500); return; }
-  const ms = String(chkCur);
+  const ms = String(p[0]);
   askDeleteConfirm(
-    '新規登録（リンクキー ' + chkCur + '）を削除します。\n\n・社内で不要と判断した新規登録だけを消す機能です\n・調査の内容も消えます（写真はドライブのゴミ箱へ移り、30日以内なら戻せます）\n・間違えたら削除後30秒以内は「取り消す」で元に戻せます',
+    '新規登録（リンクキー ' + ms + '）を削除します。\n\n・社内で不要と判断した新規登録だけを消す機能です\n・調査の内容も消えます（写真はドライブのゴミ箱へ移り、30日以内なら戻せます）\n・間違えたら削除後30秒以内は「取り消す」で元に戻せます',
     () => {
       chkDeleting = true;
-      const nx = chkNextIdx();
+      const nx = chkNextMs();
       google.script.run
         .withSuccessHandler(r => {
           chkDeleting = false;
@@ -3065,7 +3111,7 @@ function chkDelete() {
           draw();
           msg('', 1);
           showUndoBar(ms, r && r.undoMs);
-          if (nx) chkOpen(nx); else renderChkList();
+          chkOpenNext(nx);
         })
         .withFailureHandler(e => { chkDeleting = false; msg('削除できませんでした：' + ((e && e.message) || e), 4500); })
         .deletePoint(ms, TOKEN);
@@ -3105,6 +3151,7 @@ function chkHold() {
 function chkHoldSave() {
   const pd = chkPending; if (!pd || pd.mode !== 'hold') return;
   const p = pd.p, v = pd.v;
+  const nextMs = chkNextMs();
   $('ccSave').disabled = true;
   const memo = $('cdMemo').value.trim();
   const hist = chkHist(p);
@@ -3126,12 +3173,7 @@ function chkHoldSave() {
       draw();
       msg('最終一時保存しました（水色の点が目印です）', 2500);
       chkPending = null;
-      const ms = String(p[0]);
-      chkList = chkTargets();
-      const ix = chkList.findIndex(q => String(q[0]) === ms);
-      if (ix >= 0 && ix + 1 < chkList.length) chkOpen(ix + 1);
-      else if (ix < 0 && chkList.length) chkOpen(Math.min(chkIdx, chkList.length - 1));
-      else renderChkList();
+      chkOpenNext(nextMs);
     })
     .withFailureHandler(e => {
       $('ccSave').disabled = false;
@@ -3176,6 +3218,7 @@ function chkDoSave() {
   const pd = chkPending; if (!pd) return;
   if (pd.mode === 'hold') { chkHoldSave(); return; }
   const p = pd.p, label = pd.label, v = pd.v;
+  const nextMs = chkNextMs();
   $('ccSave').disabled = true;
   const status = label + '（社内チェック済）';
   const hist = chkHist(p);
@@ -3200,8 +3243,7 @@ function chkDoSave() {
       draw();
       msg('チェックしました：' + (p[1] || 'リンクキー ' + p[0]) + ' → ' + dispStatus(label), 2000);
       chkPending = null;
-      chkList = chkTargets();
-      if (chkIdx < chkList.length) chkOpen(chkIdx); else renderChkList();
+      chkOpenNext(nextMs);
     })
     .withFailureHandler(e => {
       $('ccSave').disabled = false;
