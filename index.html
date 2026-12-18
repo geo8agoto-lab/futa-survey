@@ -609,7 +609,12 @@
 <script src="config.js"></script>
 <script src="device.js?v=20261218a"></script>
 <script>
-const VERSION = '端末版 v20.76';
+const VERSION = '端末版 v20.77';
+// v20.77：入力の直し（後藤さん指示）。(1)口径「02：300」の蓋で耐荷重タグが無く
+// 「00：なし」を選んだものは、耐荷重は「99：不明」にする（300では「なし」を選べなくし、
+// すでに入っている「なし」も「不明」に直す。入力画面・社内チェック画面とも）。
+// (2)スリップ防止はタイプを選ばなくても選べるようにした（「あり」のDタイプ限定を外し、
+// 表示も「あり」にした）。前の状態・設定、DB名・ストア名・スキーマ、未送信データは不変。
 // v20.76：社内チェックをA担当（前から＝古い調査日から順）とB担当（後ろから＝逆順）に分け、
 // 2人が両端から進められるようにした（後藤さん指示）。担当は端末ごとに覚える。
 // 現場の更新でチェック済みが戻らないよう、チェック済みの地点への現場側の登録・一時保存は
@@ -1128,6 +1133,11 @@ function load() {
       // 耐荷重の選択肢に「なし」（コード 00）を先頭に追加する
       const tf = SV.find(f => f.key === 't_syu');
       if (tf && !tf.opts.some(o => o[0] === '00')) tf.opts.unshift(['00', '00：なし']);
+      // v20.77：口径300で耐荷重タグが無いものは「なし」ではなく「不明」にする
+      if (tf && !tf.hint) tf.hint = '口径「02：300」で耐荷重タグが無いものは「99：不明」を選ぶ（「00：なし」は選ばない）';
+      // v20.77：スリップ防止はタイプを選ばなくても選べる（「あり」のDタイプ限定を外す）
+      const sf = SV.find(f => f.key === 'slip_umu');
+      if (sf) { delete sf.onlyIfType; sf.opts = sf.opts.map(o => o[0] === '1' ? ['1', '1：あり'] : o); }
       // 口径枝番に「386」を追加する（φ300とφ386を区別して記録する・発注者指示）
       const ef = SV.find(f => f.key === 'koukei_eda');
       if (ef && !ef.opts.some(o => o[0] === '386')) {
@@ -1256,7 +1266,9 @@ function tsyuGateInit() {
   if (!g || !row || !el) return;
   const f = SV.find(x => x.key === 't_syu');
   const c = f ? ledgerCode(f) : '';
-  const show = !isNewPt() && !!c && el.value === c;
+  // v20.77：口径300で台帳の耐荷重が「なし」のときは「不明」に直すので、変更なしの確認は出さない
+  const k300 = $('S_koukei') && $('S_koukei').value === '02' && c === '00';
+  const show = !isNewPt() && !!c && el.value === c && !k300;
   g.style.display = show ? '' : 'none';
   row.style.display = show ? 'none' : '';
 }
@@ -1284,6 +1296,7 @@ function hardMissing() {
 }
 // 選択肢の連動（スリップ防止「あり」はDのみ／口径枝番は口径 02 のときだけ）
 function applyRules() {
+  sync300Tsyu('S_koukei', 'S_t_syu');   // v20.77：口径300の耐荷重「なし」は「不明」にする
   const type = $('S_type') ? $('S_type').value : '';
   SV.forEach(f => {
     const el = $('S_' + f.key); if (!el) return;
@@ -1302,7 +1315,7 @@ function applyRules() {
       [...el.options].forEach(o => {
         const need = f.onlyIfType[o.value];
         if (!need) return;
-        const ok = !!type && need.some(c => type.indexOf(c) === 0);
+        const ok = !type || need.some(c => type.indexOf(c) === 0);   // v20.77：タイプ未選択でも選べる
         o.disabled = !ok;
         if (!ok && el.value === o.value) el.value = '';
       });
@@ -1546,6 +1559,15 @@ function memoWithKoukei08(memo, on) {
   const has = parts.indexOf(KOUKEI08_MEMO) >= 0;
   if (on && !has) parts.push(KOUKEI08_MEMO);
   return parts.filter(x => on || x !== KOUKEI08_MEMO).join('、');
+}
+// v20.77：口径「02：300」の蓋で耐荷重タグが無く「00：なし」を選んだものは「99：不明」にする。
+// 300のときは「なし」の選択肢自体を選べなくし、すでに入っている「なし」も「不明」に直す。
+function sync300Tsyu(koukeiId, tsyuId) {
+  const k = $(koukeiId), t = $(tsyuId);
+  if (!k || !t) return;
+  const is300 = k.value === '02';
+  [...t.options].forEach(o => { if (o.value === '00') o.disabled = is300; });
+  if (is300 && t.value === '00') t.value = '99';
 }
 function syncKoukeiMemo(selId, memoId) {
   const sel = $(selId), memo = $(memoId);
@@ -2223,7 +2245,7 @@ function buildChkForm(p) {
     const orig = codeName(f.key, String(((p[6] || {})[f.key]) == null ? '' : p[6][f.key]));
     const opts = '<option value="">（未選択）</option>' + f.opts.map(o => '<option value="' + esc(o[0]) + '">' + esc(o[1]) + '</option>').join('');
     return '<div class="fld"><div class="lbl"><span>' + esc(f.name) + '</span><span class="orig">台帳：' + esc(orig) + '</span></div>' +
-      '<select id="C_' + f.key + '"' + (f.key === 'type' ? ' onchange="typeHintChk(chkPt)"' : f.key === 'koukei' ? ' onchange="syncKoukeiMemo(\'C_koukei\',\'cdMemo\')"' : '') + '>' + opts + '</select>' +
+      '<select id="C_' + f.key + '"' + (f.key === 'type' ? ' onchange="typeHintChk(chkPt)"' : f.key === 'koukei' ? ' onchange="syncKoukeiMemo(\'C_koukei\',\'cdMemo\');sync300Tsyu(\'C_koukei\',\'C_t_syu\')"' : f.key === 't_syu' ? ' onchange="sync300Tsyu(\'C_koukei\',\'C_t_syu\')"' : '') + '>' + opts + '</select>' +
       (f.other ? '<input type="text" class="other" id="CO_' + f.key + '" placeholder="その他の内容を記入" style="display:block;width:100%;margin-top:6px;box-sizing:border-box">' : '') +
       (f.key === 'doro_syu' ? '<div id="cdHintDoro" style="display:none;background:#e8f5e9;border:1.5px solid #43a047;border-radius:8px;padding:8px 10px;margin-top:8px;font-size:13px"></div>' : '') +
       (f.key === 'type' ? '<div id="cdHintType" style="display:none;background:#fff8e1;border:1.5px solid #f9a825;border-radius:8px;padding:8px 10px;margin-top:8px;font-size:13px"></div>' +
@@ -2234,6 +2256,7 @@ function buildChkForm(p) {
     const el = $('C_' + f.key); if (el) el.value = v[f.key] || '';
     const ot = $('CO_' + f.key); if (ot && v._other && v._other[f.key]) ot.value = v._other[f.key];
   });
+  sync300Tsyu('C_koukei', 'C_t_syu');   // v20.77：口径300の耐荷重「なし」は「不明」にする
   if (!ROADS) loadRoads();
   roadHintChk(p);
   typeHintChk(p);
